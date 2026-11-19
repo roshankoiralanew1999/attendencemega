@@ -312,6 +312,18 @@ let currentRoll = 0;
 let recordOriginal = { marks: [], notes: [] };
 let editedRows = new Set();
 
+// Roster sync & edit state
+let rosterCounts = {};
+let rosterMeta = {
+  source: "default",
+  sheetSyncSupported: false,
+  needsScriptUpdate: false,
+  lastChanges: []
+};
+let editingRoll = 0;
+let editingOriginal = { id: "", name: "" };
+let editReturnContext = "roster"; // 'roster' | 'record' | 'att'
+
 // ================= INITIALIZATION =================
 document.addEventListener("DOMContentLoaded", () => {
   const t = new Date();
@@ -321,12 +333,19 @@ document.addEventListener("DOMContentLoaded", () => {
     t.getFullYear();
   document.getElementById("dateChip").innerText = todayEnglishDate;
 
+  // Populate Apps Script v4 templates
+  const attCodeEl = document.getElementById("attScriptCode");
+  const assignCodeEl = document.getElementById("assignScriptCode");
+  if (attCodeEl) attCodeEl.textContent = APPS_SCRIPT_ATTENDANCE_V4;
+  if (assignCodeEl) assignCodeEl.textContent = APPS_SCRIPT_ASSIGNMENT_V4;
+
   // Restore session if available
   const storedToken = sessionStorage.getItem("register_session_token");
   if (storedToken) {
     sessionToken = storedToken;
     document.getElementById("userSettingsBtn").classList.remove("hidden");
     go("scr-classes");
+    fetchRosterCounts();
   } else {
     go("scr-login");
   }
@@ -336,6 +355,10 @@ document.addEventListener("DOMContentLoaded", () => {
   onEnter("customDayInput", () => startAttendance("custom"));
   onEnter("rollInput", openRoll);
   onEnter("newPasscodeInput", submitResetPassword);
+  onEnter("editStudentNameInput", submitEditStudent);
+  onEnter("editStudentIdInput", submitEditStudent);
+  onEnter("addStudentNameInput", submitAddStudent);
+  onEnter("addStudentIdInput", submitAddStudent);
 });
 
 function onEnter(id, fn) {
@@ -361,6 +384,7 @@ const SCREENS = [
   "scr-note",
   "scr-roll",
   "scr-record",
+  "scr-roster",
   "scr-done"
 ];
 
@@ -394,7 +418,9 @@ function updateCrumbs(id) {
   }
 
   if (currentMode) {
-    parts.push(currentMode === "attendance" ? "ATTENDANCE" : "ASSIGNMENTS");
+    if (currentMode === "attendance") parts.push("ATTENDANCE");
+    else if (currentMode === "assignment") parts.push("ASSIGNMENTS");
+    else if (currentMode === "roster") parts.push("STUDENTS");
   }
 
   if (id === "scr-att" || id === "scr-note") {
@@ -416,6 +442,7 @@ function goHome() {
   nextCol = 1;
   currentRoll = 0;
   editedRows.clear();
+  updateActiveSectionLabels();
   go("scr-home");
 }
 
@@ -425,6 +452,7 @@ function goClasses() {
   currentMode = "";
   roster = [];
   go("scr-classes");
+  fetchRosterCounts();
 }
 
 // ================= UI HELPERS =================
@@ -488,6 +516,7 @@ async function checkCode() {
       document.getElementById("userSettingsBtn").classList.remove("hidden");
       toast("✓ Unlocked successfully");
       go("scr-classes");
+      fetchRosterCounts();
     } else {
       showErr("loginErr", data.error || "Incorrect passcode. Try again.");
     }
@@ -565,13 +594,94 @@ async function submitResetPassword() {
 }
 
 // ================= CLASS SELECTION =================
-function chooseClass(classKey) {
+function getSectionRosterRef(classKey, section) {
+  const cfg = CLASSES_CONFIG[classKey];
+  if (!cfg) return [];
+  if (!cfg.hasSections) return cfg.roster || [];
+  return cfg.sections[section]?.roster || [];
+}
+
+function setSectionRosterRef(classKey, section, nextList) {
+  const cfg = CLASSES_CONFIG[classKey];
+  if (!cfg) return;
+  const clean = nextList.map((s, idx) => ({
+    roll: idx + 1,
+    id: s.id,
+    name: s.name
+  }));
+  if (!cfg.hasSections) {
+    cfg.roster = clean;
+  } else if (cfg.sections[section]) {
+    cfg.sections[section].roster = clean;
+  }
+  const secKey = classKey === "bca" ? "bca_Main" : `${classKey}_${String(section).toUpperCase()}`;
+  rosterCounts[secKey] = clean.length;
+
+  if (currentClassKey === classKey && currentSection === section) {
+    roster = clean;
+    updateActiveSectionLabels();
+  }
+  updateClassCardCounts();
+}
+
+function updateClassCardCounts() {
+  const cA1 = rosterCounts.csit_A1 ?? CLASSES_CONFIG.csit.sections.A1.roster.length;
+  const cA2 = rosterCounts.csit_A2 ?? CLASSES_CONFIG.csit.sections.A2.roster.length;
+  const cBca = rosterCounts.bca_Main ?? CLASSES_CONFIG.bca.roster.length;
+  const cXi = ["B1", "B2", "B3", "B4", "B5"].reduce(
+    (sum, s) => sum + (rosterCounts[`xi_${s}`] ?? CLASSES_CONFIG.xi.sections[s].roster.length),
+    0
+  );
+
+  const elCsit = document.getElementById("classCountCsit");
+  if (elCsit) elCsit.innerText = `Computer Science & IT · Sections A1 & A2 (${cA1 + cA2} students)`;
+  const elBca = document.getElementById("classCountBca");
+  if (elBca) elBca.innerText = `Bachelor of Computer Application · Direct Roster (${cBca} students)`;
+  const elXi = document.getElementById("classCountXi");
+  if (elXi) elXi.innerText = `Higher Secondary · 5 Sections B1–B5 (${cXi} students)`;
+}
+
+function updateActiveSectionLabels() {
+  if (!currentClassKey || !CLASSES_CONFIG[currentClassKey]) return;
+  const cfg = CLASSES_CONFIG[currentClassKey];
+  if (!cfg.hasSections) {
+    document.getElementById("modeClassLabel").innerText = cfg.name;
+    document.getElementById("modeSectionLabel").innerText = `${roster.length} students enrolled`;
+  } else {
+    document.getElementById("modeClassLabel").innerText = `${cfg.name} · Section ${currentSection}`;
+    document.getElementById("modeSectionLabel").innerText = `${roster.length} students`;
+  }
+  const subEl = document.getElementById("rosterSubLabel");
+  if (subEl) {
+    const secLabel = cfg.hasSections ? `Section ${currentSection} · ` : "";
+    subEl.innerText = `${cfg.name} · ${secLabel}${roster.length} students`;
+  }
+}
+
+async function fetchRosterCounts() {
+  if (!sessionToken) return;
+  try {
+    const res = await fetch(`/api/sheets?action=getRosterCounts&t=${Date.now()}`, {
+      headers: { "Authorization": `Bearer ${sessionToken}` }
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data && data.ok && data.counts) {
+      rosterCounts = { ...rosterCounts, ...data.counts };
+      updateClassCardCounts();
+    }
+  } catch {
+    // Non-critical background count refresh
+  }
+}
+
+async function chooseClass(classKey) {
   currentClassKey = classKey;
 
   if (classKey === "xi") {
-    // Class XI MUST open the Section Selection screen with 5 sections: B1, B2, B3, B4, B5
     currentSection = "";
     roster = [];
+    await fetchRosterCounts();
     renderSectionSelection(CLASSES_CONFIG.xi);
     go("scr-section");
     return;
@@ -580,18 +690,18 @@ function chooseClass(classKey) {
   if (classKey === "csit") {
     currentSection = "";
     roster = [];
+    await fetchRosterCounts();
     renderSectionSelection(CLASSES_CONFIG.csit);
     go("scr-section");
     return;
   }
 
   if (classKey === "bca") {
-    // BCA RJU: No sections, skips directly to Mode Selection
     currentSection = "Main";
-    roster = STUDENTS_BCA;
-    document.getElementById("modeClassLabel").innerText = CLASSES_CONFIG.bca.name;
-    document.getElementById("modeSectionLabel").innerText = STUDENTS_BCA.length + " students enrolled";
+    roster = getSectionRosterRef("bca", "Main");
+    updateActiveSectionLabels();
     go("scr-home");
+    await syncRosterFromSheet(false);
     return;
   }
 }
@@ -604,6 +714,9 @@ function renderSectionSelection(cfg) {
   const sectionKeys = Object.keys(cfg.sections);
   sectionKeys.forEach(secKey => {
     const secData = cfg.sections[secKey];
+    const countKey = `${cfg.key}_${secKey}`;
+    const count = rosterCounts[countKey] ?? secData.roster.length;
+
     const btn = document.createElement("button");
     btn.className = "section-card";
     btn.onclick = () => chooseSection(secKey);
@@ -612,7 +725,7 @@ function renderSectionSelection(cfg) {
     b.innerText = secData.name;
 
     const small = document.createElement("small");
-    small.innerText = secData.roster.length + " students";
+    small.innerText = count + " students";
 
     btn.appendChild(b);
     btn.appendChild(small);
@@ -620,26 +733,12 @@ function renderSectionSelection(cfg) {
   });
 }
 
-function chooseSection(secKey) {
+async function chooseSection(secKey) {
   currentSection = secKey;
-
-  if (currentClassKey === "xi") {
-    // Route each of B1 to B5 to its respective student roster array
-    if (secKey === "B1") roster = STUDENTS_XI_B1;
-    else if (secKey === "B2") roster = STUDENTS_XI_B2;
-    else if (secKey === "B3") roster = STUDENTS_XI_B3;
-    else if (secKey === "B4") roster = STUDENTS_XI_B4;
-    else if (secKey === "B5") roster = STUDENTS_XI_B5;
-    else roster = CLASSES_CONFIG.xi.sections[secKey]?.roster || [];
-  } else {
-    const cfg = CLASSES_CONFIG[currentClassKey];
-    roster = cfg.sections[secKey]?.roster || [];
-  }
-
-  const className = CLASSES_CONFIG[currentClassKey]?.name || "Class";
-  document.getElementById("modeClassLabel").innerText = className + " · Section " + secKey;
-  document.getElementById("modeSectionLabel").innerText = roster.length + " students";
+  roster = getSectionRosterRef(currentClassKey, secKey);
+  updateActiveSectionLabels();
   go("scr-home");
+  await syncRosterFromSheet(false);
 }
 
 // ================= MODE SELECTION =================
@@ -650,8 +749,10 @@ function chooseMode(mode) {
     attIndex = 0;
     attRecords = [];
     syncAttendanceDay();
-  } else {
+  } else if (mode === "assignment") {
     openRollScreen();
+  } else if (mode === "roster") {
+    openRosterScreen();
   }
 }
 
@@ -681,6 +782,16 @@ async function syncAttendanceDay() {
     }
 
     const data = await res.json();
+    // Also refresh student roster from sheet so attendance uses latest names & count
+    if (data && Array.isArray(data.students) && data.students.length > 0) {
+      setSectionRosterRef(currentClassKey, currentSection, data.students);
+      if (Array.isArray(data.rosterChanges) && data.rosterChanges.length > 0) {
+        rosterMeta.lastChanges = data.rosterChanges;
+        toast(summarizeChangesToast(data.rosterChanges));
+      }
+    } else {
+      await syncRosterFromSheet(false, "attendance");
+    }
     busy(false);
 
     const lastCol = (data && data.lastDay !== undefined) ? Number(data.lastDay) : 0;
@@ -802,7 +913,8 @@ async function submitAttendance() {
 }
 
 // ================= ASSIGNMENTS =================
-function openRollScreen() {
+async function openRollScreen() {
+  await syncRosterFromSheet(false, "assignment");
   const classLabel = CLASSES_CONFIG[currentClassKey].name;
   const secText = currentSection ? `${currentSection} · ` : "";
   document.getElementById("rollRange").innerText =
@@ -858,9 +970,22 @@ async function openRoll() {
     busy(false);
 
     if (data && data.ok && Array.isArray(data.marks) && Array.isArray(data.notes)) {
-      buildRecordScreen(student, data.marks, data.notes);
+      // Sync single student name/ID if returned by v4 assignment sheet
+      if (data.name || data.id) {
+        const updated = {
+          roll,
+          id: data.id ? String(data.id).trim() : student.id,
+          name: data.name ? String(data.name).trim() : student.name
+        };
+        roster[roll - 1] = updated;
+        setSectionRosterRef(currentClassKey, currentSection, roster);
+        if (data.dataReset) {
+          toast(`↻ New student at Roll ${roll} — previous data erased (starts at 0)`);
+        }
+      }
+      buildRecordScreen(roster[roll - 1], data.marks, data.notes);
     } else if (data && Array.isArray(data.comments)) {
-      showErr("rollErr", "The sheet is running an older v2 script. Update to assignment-api v3 for notes support.");
+      showErr("rollErr", "The sheet is running an older v2 script. Update to assignment-api v3/v4 for notes & sync support.");
     } else {
       showErr("rollErr", (data && data.error) ? data.error : "Could not retrieve student record from sheet.");
     }
@@ -1078,6 +1203,1014 @@ async function saveRecord(nextAction) {
   }
 }
 
+// ================= ROSTER SYNC & IN-APP STUDENT MANAGEMENT =================
+function summarizeChangesToast(changes) {
+  if (!changes || changes.length === 0) return "✓ Roster is already up to date";
+  const renamed = changes.filter(c => c.type === "renamed" || c.type === "idUpdated").length;
+  const replaced = changes.filter(c => c.type === "replaced").length;
+  const added = changes.filter(c => c.type === "added").length;
+  const removed = changes.filter(c => c.type === "removed").length;
+  const parts = [];
+  if (renamed) parts.push(`${renamed} renamed`);
+  if (replaced) parts.push(`${replaced} replaced (reset to 0)`);
+  if (added) parts.push(`${added} added (starts at 0)`);
+  if (removed) parts.push(`${removed} removed`);
+  return `✓ Sheet synced: ${parts.join(", ")}`;
+}
+
+async function syncRosterFromSheet(showBusy = false, preferredMode = "attendance") {
+  if (!sessionToken || !currentClassKey) return null;
+  if (showBusy) {
+    busy(true, "Syncing students…", "Checking Google Sheet for name or roster changes.");
+  }
+
+  try {
+    const query = new URLSearchParams({
+      classKey: currentClassKey,
+      section: currentSection,
+      mode: preferredMode,
+      action: "getRoster",
+      t: Date.now().toString()
+    });
+
+    const res = await fetch(`/api/sheets?${query.toString()}`, {
+      headers: { "Authorization": `Bearer ${sessionToken}` }
+    });
+
+    if (res.status === 401) {
+      if (showBusy) busy(false);
+      toast("Session expired. Please log in again.");
+      logout();
+      return null;
+    }
+
+    const data = await res.json();
+    if (showBusy) busy(false);
+
+    if (data && data.ok && Array.isArray(data.students)) {
+      if (data.counts) {
+        rosterCounts = { ...rosterCounts, ...data.counts };
+      }
+      setSectionRosterRef(currentClassKey, currentSection, data.students);
+      rosterMeta = {
+        source: data.source || "local",
+        sheetSyncSupported: Boolean(data.sheetSyncSupported),
+        needsScriptUpdate: Boolean(data.needsScriptUpdate),
+        lastChanges: Array.isArray(data.changes) ? data.changes : []
+      };
+
+      if (data.changes && data.changes.length > 0) {
+        toast(summarizeChangesToast(data.changes));
+      } else if (showBusy) {
+        if (data.sheetSyncSupported) {
+          toast("✓ Synced with Google Sheet — all names up to date");
+        } else if (data.needsScriptUpdate) {
+          toast("Sheet uses older v3 script — open Sheet Setup for live sync or Paste from Sheet");
+        } else {
+          toast("✓ Roster loaded");
+        }
+      }
+
+      renderRosterSyncBanner();
+      renderRosterChangesBox();
+      renderRosterList();
+      return data;
+    }
+    return null;
+  } catch (err) {
+    if (showBusy) {
+      busy(false);
+      toast("Could not reach sync server. Showing cached roster.");
+    }
+    return null;
+  }
+}
+
+async function openRosterScreen() {
+  const searchEl = document.getElementById("rosterSearchInput");
+  if (searchEl) searchEl.value = "";
+  updateActiveSectionLabels();
+  go("scr-roster");
+  renderRosterList();
+  await syncRosterFromSheet(true);
+}
+
+function renderRosterSyncBanner() {
+  const el = document.getElementById("rosterSyncBanner");
+  if (!el) return;
+  el.classList.remove("hidden", "live", "warn");
+  el.innerHTML = "";
+
+  const span = document.createElement("span");
+  const btn = document.createElement("button");
+  btn.type = "button";
+
+  if (rosterMeta.sheetSyncSupported) {
+    el.classList.add("live");
+    span.innerText = "✓ Live Google Sheet two-way sync active";
+    btn.innerText = "Paste / Script";
+    btn.onclick = () => openScriptSyncModal("paste");
+  } else if (rosterMeta.needsScriptUpdate) {
+    el.classList.add("warn");
+    span.innerText = "Sheet runs v3 script (read-only names). Upgrade to v4 or paste sheet rows.";
+    btn.innerText = "Setup Sync";
+    btn.onclick = () => openScriptSyncModal("att");
+  } else {
+    span.innerText = "Local register active — edits persist & sync when a Sheet URL is linked.";
+    btn.innerText = "Paste from Sheet";
+    btn.onclick = () => openScriptSyncModal("paste");
+  }
+
+  el.appendChild(span);
+  el.appendChild(btn);
+}
+
+function renderRosterChangesBox() {
+  const box = document.getElementById("rosterChangesBox");
+  if (!box) return;
+  const changes = rosterMeta.lastChanges || [];
+  if (changes.length === 0) {
+    box.classList.add("hidden");
+    box.innerHTML = "";
+    return;
+  }
+
+  box.classList.remove("hidden");
+  box.innerHTML = "";
+
+  const title = document.createElement("div");
+  title.className = "changes-box-title";
+  title.innerText = `Last Sync Summary (${changes.length} change${changes.length > 1 ? "s" : ""})`;
+  box.appendChild(title);
+
+  changes.forEach(ch => {
+    const row = document.createElement("div");
+    row.className = "change-item";
+
+    const tag = document.createElement("span");
+    tag.className = `change-tag ${ch.type === "idUpdated" ? "renamed" : ch.type}`;
+    tag.innerText = ch.type === "replaced"
+      ? "Reset 0"
+      : ch.type === "added"
+        ? "New · 0"
+        : ch.type === "removed"
+          ? "Removed"
+          : "Synced";
+
+    const text = document.createElement("span");
+    if (ch.type === "renamed") {
+      text.innerText = `Roll ${ch.roll}: ${ch.oldName} → ${ch.newName}`;
+    } else if (ch.type === "idUpdated") {
+      text.innerText = `Roll ${ch.roll}: ID ${ch.oldId} → ${ch.newId}`;
+    } else if (ch.type === "replaced") {
+      text.innerText = `Roll ${ch.roll}: ${ch.oldName} (${ch.oldId}) replaced by ${ch.newName} (${ch.newId}) — prev data erased, starts at 0`;
+    } else if (ch.type === "added") {
+      text.innerText = `Roll ${ch.roll}: ${ch.name} (${ch.id}) added — starts from 0`;
+    } else if (ch.type === "removed") {
+      text.innerText = `Roll ${ch.roll}: ${ch.oldName} (${ch.oldId}) removed`;
+    }
+
+    row.appendChild(tag);
+    row.appendChild(text);
+    box.appendChild(row);
+  });
+}
+
+function renderRosterList() {
+  const container = document.getElementById("rosterListContainer");
+  if (!container) return;
+  const q = (document.getElementById("rosterSearchInput")?.value || "").trim().toLowerCase();
+  container.innerHTML = "";
+
+  const filtered = roster
+    .map((s, idx) => ({ roll: idx + 1, id: s.id, name: s.name }))
+    .filter(s => {
+      if (!q) return true;
+      return (
+        String(s.roll).includes(q) ||
+        s.name.toLowerCase().includes(q) ||
+        s.id.toLowerCase().includes(q)
+      );
+    });
+
+  if (filtered.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "roster-empty";
+    empty.innerText = q ? `No students match "${q}".` : "No students in this section yet.";
+    container.appendChild(empty);
+    return;
+  }
+
+  filtered.forEach(student => {
+    const row = document.createElement("div");
+    row.className = "roster-row";
+
+    const rollEl = document.createElement("div");
+    rollEl.className = "roster-roll";
+    rollEl.innerText = String(student.roll).padStart(2, "0");
+
+    const meta = document.createElement("div");
+    meta.className = "roster-meta";
+
+    const nameEl = document.createElement("div");
+    nameEl.className = "roster-name";
+    nameEl.innerText = student.name;
+
+    const idEl = document.createElement("div");
+    idEl.className = "roster-id";
+    idEl.innerText = student.id;
+
+    meta.appendChild(nameEl);
+    meta.appendChild(idEl);
+
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.className = "edit-btn";
+    editBtn.innerText = "Edit";
+    editBtn.onclick = () => openEditStudentModal(student.roll, "roster");
+
+    row.appendChild(rollEl);
+    row.appendChild(meta);
+    row.appendChild(editBtn);
+    container.appendChild(row);
+  });
+}
+
+// ---- Edit Student Modal (from Roster, Record, or Attendance) ----
+function openEditStudentModal(roll, context = "roster") {
+  const idx = Number(roll) - 1;
+  if (idx < 0 || idx >= roster.length) return;
+  const student = roster[idx];
+
+  editingRoll = roll;
+  editingOriginal = { id: student.id, name: student.name };
+  editReturnContext = context;
+
+  hideErr("editStudentErr");
+  toggleRemoveConfirm(false);
+
+  document.getElementById("editStudentModalTitle").innerText = `Edit Student · Roll #${roll}`;
+  document.getElementById("editStudentNameInput").value = student.name;
+  document.getElementById("editStudentIdInput").value = student.id;
+  document.getElementById("editStudentResetCheck").checked = false;
+
+  // Hide remove button if currently mid-attendance to avoid shifting active roll call unexpectedly
+  const removeWrap = document.getElementById("removeStudentWrap");
+  if (removeWrap) {
+    removeWrap.classList.toggle("hidden", context === "att");
+  }
+
+  onEditStudentFieldsChange();
+  document.getElementById("editStudentModal").classList.remove("hidden");
+  setTimeout(() => document.getElementById("editStudentNameInput").focus(), 80);
+}
+
+function openEditCurrentRecordStudent() {
+  if (currentRoll >= 1 && currentRoll <= roster.length) {
+    openEditStudentModal(currentRoll, "record");
+  }
+}
+
+function openEditCurrentAttStudent() {
+  if (attIndex >= 0 && attIndex < roster.length) {
+    openEditStudentModal(attIndex + 1, "att");
+  }
+}
+
+function closeEditStudentModal() {
+  document.getElementById("editStudentModal").classList.add("hidden");
+  toggleRemoveConfirm(false);
+}
+
+function onEditStudentFieldsChange() {
+  const nameVal = document.getElementById("editStudentNameInput").value.trim();
+  const idVal = document.getElementById("editStudentIdInput").value.trim();
+  const notice = document.getElementById("editStudentNotice");
+  const resetCheck = document.getElementById("editStudentResetCheck");
+
+  const nameChanged = nameVal.toUpperCase() !== editingOriginal.name.trim().toUpperCase();
+  const idChanged = idVal.toUpperCase() !== editingOriginal.id.trim().toUpperCase();
+
+  if (nameChanged && idChanged) {
+    notice.className = "field-notice warn";
+    notice.innerText = "Both name & student number changed — previous student's attendance & assignment data will be erased and start from 0.";
+    resetCheck.checked = true;
+  } else {
+    notice.className = "field-notice";
+    notice.innerText = "Updating name or ID alone keeps existing attendance & assignment history (check below to reset to 0).";
+    resetCheck.checked = false;
+  }
+}
+
+function toggleRemoveConfirm(show) {
+  const btn = document.getElementById("btnShowRemoveConfirm");
+  const box = document.getElementById("removeConfirmBox");
+  if (!btn || !box) return;
+  btn.classList.toggle("hidden", show);
+  box.classList.toggle("hidden", !show);
+}
+
+async function submitEditStudent() {
+  hideErr("editStudentErr");
+  const name = document.getElementById("editStudentNameInput").value.trim();
+  const id = document.getElementById("editStudentIdInput").value.trim();
+  const resetData = document.getElementById("editStudentResetCheck").checked;
+
+  if (!name) {
+    showErr("editStudentErr", "Student name is required.");
+    return;
+  }
+  if (!id) {
+    showErr("editStudentErr", "Student number / ID is required.");
+    return;
+  }
+
+  busy(true, "Saving student…", resetData ? "Updating student & resetting data to 0." : "Syncing student details.");
+
+  try {
+    const res = await fetch("/api/sheets", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${sessionToken}`
+      },
+      body: JSON.stringify({
+        classKey: currentClassKey,
+        section: currentSection,
+        action: "updateStudent",
+        roll: editingRoll,
+        name,
+        id,
+        resetData
+      })
+    });
+
+    if (res.status === 401) {
+      busy(false);
+      logout();
+      return;
+    }
+
+    const data = await res.json();
+    busy(false);
+
+    if (res.ok && data.ok) {
+      if (data.counts) rosterCounts = { ...rosterCounts, ...data.counts };
+      if (Array.isArray(data.students)) {
+        setSectionRosterRef(currentClassKey, currentSection, data.students);
+      }
+      closeEditStudentModal();
+      renderRosterList();
+
+      // Immediately refresh active screen UI
+      const updated = roster[editingRoll - 1];
+      if (editReturnContext === "att" && updated) {
+        document.getElementById("attStudentId").innerText = updated.id;
+        document.getElementById("attStudentName").innerText = updated.name;
+      } else if (editReturnContext === "record" && updated) {
+        document.getElementById("recName").innerText = updated.name;
+        document.getElementById("recId").innerText = updated.id;
+        if (data.dataReset) {
+          buildRecordScreen(updated, Array(TOTAL_ASSIGNMENTS).fill(""), Array(TOTAL_ASSIGNMENTS).fill(""));
+        }
+      }
+
+      toast(data.dataReset
+        ? `✓ Updated Roll #${editingRoll} & erased previous data (starts at 0)`
+        : `✓ Saved: ${updated ? updated.name : name}`
+      );
+    } else {
+      showErr("editStudentErr", data.error || "Failed to update student.");
+    }
+  } catch (err) {
+    busy(false);
+    showErr("editStudentErr", "Network error while saving student.");
+  }
+}
+
+async function submitDeleteStudent() {
+  hideErr("editStudentErr");
+  busy(true, "Removing student…", `Deleting Roll #${editingRoll} and erasing slot.`);
+
+  try {
+    const res = await fetch("/api/sheets", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${sessionToken}`
+      },
+      body: JSON.stringify({
+        classKey: currentClassKey,
+        section: currentSection,
+        action: "deleteStudent",
+        roll: editingRoll
+      })
+    });
+
+    if (res.status === 401) {
+      busy(false);
+      logout();
+      return;
+    }
+
+    const data = await res.json();
+    busy(false);
+
+    if (res.ok && data.ok) {
+      if (data.counts) rosterCounts = { ...rosterCounts, ...data.counts };
+      if (Array.isArray(data.students)) {
+        setSectionRosterRef(currentClassKey, currentSection, data.students);
+      }
+      closeEditStudentModal();
+      renderRosterList();
+      toast(`✓ Removed Roll #${editingRoll} from roster`);
+      if (editReturnContext === "record") {
+        openRollScreen();
+      }
+    } else {
+      showErr("editStudentErr", data.error || "Failed to remove student.");
+    }
+  } catch (err) {
+    busy(false);
+    showErr("editStudentErr", "Network error while removing student.");
+  }
+}
+
+// ---- Add Student Modal ----
+function suggestNextStudentId() {
+  if (roster.length === 0) {
+    if (currentClassKey === "csit") return "IT-25-1-001";
+    if (currentClassKey === "bca") return "BCA-25-001";
+    return `XI-${currentSection || "B1"}-01`;
+  }
+
+  let maxNum = 0;
+  let prefix = "";
+  let padLen = 3;
+
+  roster.forEach(s => {
+    const match = String(s.id || "").match(/^(.*?)(\d+)$/);
+    if (match) {
+      const n = parseInt(match[2], 10);
+      if (n >= maxNum) {
+        maxNum = n;
+        prefix = match[1];
+        padLen = match[2].length;
+      }
+    }
+  });
+
+  if (prefix) {
+    return prefix + String(maxNum + 1).padStart(padLen, "0");
+  }
+  return `ROLL-${String(roster.length + 1).padStart(3, "0")}`;
+}
+
+function openAddStudentModal() {
+  hideErr("addStudentErr");
+  const nextRoll = roster.length + 1;
+  document.getElementById("addStudentSub").innerText =
+    `Assigned Roll #${nextRoll} · Starts from 0 attendance & empty assignments.`;
+  document.getElementById("addStudentNameInput").value = "";
+  document.getElementById("addStudentIdInput").value = suggestNextStudentId();
+  document.getElementById("addStudentModal").classList.remove("hidden");
+  setTimeout(() => document.getElementById("addStudentNameInput").focus(), 80);
+}
+
+function closeAddStudentModal() {
+  document.getElementById("addStudentModal").classList.add("hidden");
+}
+
+async function submitAddStudent() {
+  hideErr("addStudentErr");
+  const name = document.getElementById("addStudentNameInput").value.trim();
+  const id = document.getElementById("addStudentIdInput").value.trim();
+
+  if (!name) {
+    showErr("addStudentErr", "Enter the student's full name.");
+    return;
+  }
+  if (!id) {
+    showErr("addStudentErr", "Enter the student number / ID.");
+    return;
+  }
+
+  busy(true, "Adding student…", "Creating record starting from 0.");
+
+  try {
+    const res = await fetch("/api/sheets", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${sessionToken}`
+      },
+      body: JSON.stringify({
+        classKey: currentClassKey,
+        section: currentSection,
+        action: "addStudent",
+        name,
+        id
+      })
+    });
+
+    if (res.status === 401) {
+      busy(false);
+      logout();
+      return;
+    }
+
+    const data = await res.json();
+    busy(false);
+
+    if (res.ok && data.ok) {
+      if (data.counts) rosterCounts = { ...rosterCounts, ...data.counts };
+      if (Array.isArray(data.students)) {
+        setSectionRosterRef(currentClassKey, currentSection, data.students);
+      }
+      closeAddStudentModal();
+      renderRosterList();
+      toast(`✓ Added Roll #${data.student.roll}: ${data.student.name} (starts from 0)`);
+    } else {
+      showErr("addStudentErr", data.error || "Could not add student.");
+    }
+  } catch (err) {
+    busy(false);
+    showErr("addStudentErr", "Network error while adding student.");
+  }
+}
+
+// ---- Sheet Sync Setup & Bulk Paste Modal ----
+function openScriptSyncModal(tab = "paste") {
+  hideErr("bulkPasteErr");
+  const pasteBox = document.getElementById("bulkPasteInput");
+  if (pasteBox && !pasteBox.value.trim() && roster.length > 0) {
+    pasteBox.placeholder = roster.slice(0, 3).map(s => `${s.id}\t${s.name}`).join("\n");
+  }
+  switchSyncTab(tab);
+  document.getElementById("scriptSyncModal").classList.remove("hidden");
+}
+
+function closeScriptSyncModal() {
+  document.getElementById("scriptSyncModal").classList.add("hidden");
+}
+
+function switchSyncTab(tab) {
+  const tabs = [
+    { key: "paste", btn: "tabBtnPaste", pane: "syncTabPaste" },
+    { key: "att", btn: "tabBtnAtt", pane: "syncTabAtt" },
+    { key: "assign", btn: "tabBtnAssign", pane: "syncTabAssign" }
+  ];
+  tabs.forEach(t => {
+    document.getElementById(t.btn)?.classList.toggle("active", t.key === tab);
+    document.getElementById(t.pane)?.classList.toggle("hidden", t.key !== tab);
+  });
+}
+
+function parsePastedSheetRows(rawText) {
+  const lines = String(rawText || "")
+    .split(/\r?\n/)
+    .map(l => l.trim())
+    .filter(Boolean);
+
+  const parsed = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    // Split by tab first (Google Sheets copy), otherwise comma, otherwise 2+ spaces
+    let cols = line.includes("\t")
+      ? line.split("\t").map(c => c.trim())
+      : line.includes(",")
+        ? line.split(",").map(c => c.trim())
+        : line.split(/\s{2,}/).map(c => c.trim());
+
+    cols = cols.filter(Boolean);
+    if (cols.length === 0) continue;
+
+    // Skip obvious header row
+    const joinedLower = cols.join(" ").toLowerCase();
+    if (i === 0 && (joinedLower.includes("student name") || joinedLower.includes("symbol") || (joinedLower.includes("roll") && joinedLower.includes("name")))) {
+      continue;
+    }
+
+    let id = "";
+    let name = "";
+
+    if (cols.length >= 3 && /^\d+$/.test(cols[0])) {
+      // Format: Roll | ID | Name
+      id = cols[1];
+      name = cols[2];
+    } else if (cols.length >= 2) {
+      // Format: ID | Name (or Roll | Name)
+      if (/^\d+$/.test(cols[0]) && roster[parsed.length]) {
+        id = roster[parsed.length].id;
+        name = cols[1];
+      } else {
+        id = cols[0];
+        name = cols[1];
+      }
+    } else {
+      // Only name provided -> preserve existing ID at that position or generate
+      const existing = roster[parsed.length];
+      id = existing ? existing.id : suggestNextStudentId();
+      name = cols[0];
+    }
+
+    if (name || id) {
+      parsed.push({ id, name });
+    }
+  }
+  return parsed;
+}
+
+async function submitBulkPasteSync() {
+  hideErr("bulkPasteErr");
+  const raw = document.getElementById("bulkPasteInput").value;
+  const students = parsePastedSheetRows(raw);
+
+  if (students.length === 0) {
+    showErr("bulkPasteErr", "Paste at least one row with Student ID and Name from your sheet.");
+    return;
+  }
+
+  busy(true, "Syncing sheet rows…", `Reconciling ${students.length} students & resetting replaced/new rows to 0.`);
+
+  try {
+    const res = await fetch("/api/sheets", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${sessionToken}`
+      },
+      body: JSON.stringify({
+        classKey: currentClassKey,
+        section: currentSection,
+        action: "syncBulkRoster",
+        students
+      })
+    });
+
+    if (res.status === 401) {
+      busy(false);
+      logout();
+      return;
+    }
+
+    const data = await res.json();
+    busy(false);
+
+    if (res.ok && data.ok) {
+      if (data.counts) rosterCounts = { ...rosterCounts, ...data.counts };
+      setSectionRosterRef(currentClassKey, currentSection, data.students);
+      rosterMeta.lastChanges = Array.isArray(data.changes) ? data.changes : [];
+      document.getElementById("bulkPasteInput").value = "";
+      closeScriptSyncModal();
+      renderRosterChangesBox();
+      renderRosterList();
+      toast(summarizeChangesToast(rosterMeta.lastChanges));
+    } else {
+      showErr("bulkPasteErr", data.error || "Sync failed.");
+    }
+  } catch (err) {
+    busy(false);
+    showErr("bulkPasteErr", "Network error while syncing pasted rows.");
+  }
+}
+
+async function copyScriptCode(elementId) {
+  const el = document.getElementById(elementId);
+  if (!el) return;
+  try {
+    await navigator.clipboard.writeText(el.textContent || "");
+    toast("✓ Apps Script copied to clipboard");
+  } catch {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    toast("Code selected — press Ctrl+C / Cmd+C to copy");
+  }
+}
+
+// ================= GOOGLE APPS SCRIPT v4 TEMPLATES =================
+const APPS_SCRIPT_ATTENDANCE_V4 = `// Class Register — Attendance Sheet API v4 (2-Way Roster Sync + Auto-Reset to 0)
+const CFG = { firstStudentRow: 2, rollCol: 1, symbolCol: 2, nameCol: 3, firstDayCol: 4 };
+
+function getTargetSheet(section) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (section) {
+    const byName = ss.getSheetByName(section);
+    if (byName) return byName;
+  }
+  return ss.getSheets()[0];
+}
+
+function readRoster(sheet) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow < CFG.firstStudentRow) return [];
+  const rows = sheet.getRange(CFG.firstStudentRow, 1, lastRow - CFG.firstStudentRow + 1, 3).getValues();
+  const students = [];
+  for (let i = 0; i < rows.length; i++) {
+    const id = String(rows[i][CFG.symbolCol - 1] || '').trim();
+    const name = String(rows[i][CFG.nameCol - 1] || '').trim();
+    if (!id && !name) continue;
+    students.push({ roll: students.length + 1, id, name });
+  }
+  return students;
+}
+
+function renumberRolls(sheet) {
+  const students = readRoster(sheet);
+  for (let i = 0; i < students.length; i++) {
+    sheet.getRange(CFG.firstStudentRow + i, CFG.rollCol).setValue(i + 1);
+  }
+}
+
+function getLastDay(sheet) {
+  const lastCol = sheet.getLastColumn();
+  if (lastCol < CFG.firstDayCol) return 0;
+  return lastCol - CFG.firstDayCol + 1;
+}
+
+function clearAttendanceRow(sheet, row) {
+  const lastCol = sheet.getLastColumn();
+  if (lastCol >= CFG.firstDayCol) {
+    const count = lastCol - CFG.firstDayCol + 1;
+    sheet.getRange(row, CFG.firstDayCol, 1, count).setValues([Array(count).fill(0)]);
+  }
+}
+
+function doGet(e) {
+  const p = (e && e.parameter) || {};
+  const sheet = getTargetSheet(p.section);
+  const students = readRoster(sheet);
+  const lastDay = getLastDay(sheet);
+  if (p.action === 'getRoster') {
+    return jsonOut({ ok: true, api: 'attendance-api v4', students, lastDay });
+  }
+  return jsonOut({ ok: true, status: 'success', lastDay, students });
+}
+
+function doPost(e) {
+  const body = JSON.parse(e.postData.contents || '{}');
+  const sheet = getTargetSheet(body.section);
+  const action = body.action || 'saveAttendance';
+
+  if (action === 'updateStudent') {
+    const row = CFG.firstStudentRow + Number(body.roll) - 1;
+    if (body.id) sheet.getRange(row, CFG.symbolCol).setValue(body.id);
+    if (body.name) sheet.getRange(row, CFG.nameCol).setValue(body.name);
+    if (body.resetData) clearAttendanceRow(sheet, row);
+    return jsonOut({ ok: true, actionHandled: true });
+  }
+  if (action === 'addStudent') {
+    const students = readRoster(sheet);
+    const row = CFG.firstStudentRow + students.length;
+    sheet.getRange(row, CFG.rollCol).setValue(students.length + 1);
+    sheet.getRange(row, CFG.symbolCol).setValue(body.id || '');
+    sheet.getRange(row, CFG.nameCol).setValue(body.name || '');
+    clearAttendanceRow(sheet, row);
+    return jsonOut({ ok: true, actionHandled: true, roll: students.length + 1 });
+  }
+  if (action === 'deleteStudent') {
+    const row = CFG.firstStudentRow + Number(body.roll) - 1;
+    sheet.deleteRow(row);
+    renumberRolls(sheet);
+    return jsonOut({ ok: true, actionHandled: true });
+  }
+  if (action === 'resetStudentData') {
+    const row = CFG.firstStudentRow + Number(body.roll) - 1;
+    clearAttendanceRow(sheet, row);
+    return jsonOut({ ok: true, actionHandled: true });
+  }
+  if (action === 'syncRoster' && Array.isArray(body.students)) {
+    const resetSet = {};
+    (body.rollsToReset || []).forEach(r => { resetSet[Number(r)] = true; });
+    body.students.forEach((s, i) => {
+      const row = CFG.firstStudentRow + i;
+      sheet.getRange(row, CFG.rollCol).setValue(i + 1);
+      sheet.getRange(row, CFG.symbolCol).setValue(s.id || '');
+      sheet.getRange(row, CFG.nameCol).setValue(s.name || '');
+      if (resetSet[i + 1]) clearAttendanceRow(sheet, row);
+    });
+    const prevLast = sheet.getLastRow();
+    const newLast = CFG.firstStudentRow + body.students.length - 1;
+    if (prevLast > newLast) {
+      sheet.deleteRows(newLast + 1, prevLast - newLast);
+    }
+    return jsonOut({ ok: true, actionHandled: true });
+  }
+
+  // Default: saveAttendance
+  const col = CFG.firstDayCol + Number(body.targetDay) - 1;
+  sheet.getRange(1, col).setValue('Day ' + body.targetDay);
+  const att = body.attendance || [];
+  for (let i = 0; i < att.length; i++) {
+    sheet.getRange(CFG.firstStudentRow + i, col).setValue(att[i]);
+  }
+  if (body.comment) sheet.getRange(1, col).setNote(body.comment);
+  return jsonOut({ ok: true, status: 'success', savedDay: body.targetDay });
+}
+
+// Auto-erase previous data when BOTH ID & Name are manually replaced, or a brand-new row is added
+function onEdit(e) {
+  if (!e || !e.range) return;
+  const sheet = e.range.getSheet();
+  const row = e.range.getRow();
+  const col = e.range.getColumn();
+  if (row < CFG.firstStudentRow) return;
+  if (col !== CFG.symbolCol && col !== CFG.nameCol) return;
+
+  const props = PropertiesService.getDocumentProperties();
+  const key = 'att_edit_' + sheet.getName() + '_' + row;
+  const state = JSON.parse(props.getProperty(key) || '{}');
+  const hadOldVal = e.oldValue !== undefined && String(e.oldValue).trim() !== '';
+  const id = String(sheet.getRange(row, CFG.symbolCol).getValue() || '').trim();
+  const name = String(sheet.getRange(row, CFG.nameCol).getValue() || '').trim();
+
+  if (!hadOldVal) {
+    // Newly typed student in an empty cell -> ensure row starts from 0
+    if (id && name) {
+      clearAttendanceRow(sheet, row);
+      props.deleteProperty(key);
+    }
+    return;
+  }
+
+  if (col === CFG.symbolCol) state.idChanged = true;
+  if (col === CFG.nameCol) state.nameChanged = true;
+
+  if (state.idChanged && state.nameChanged) {
+    clearAttendanceRow(sheet, row);
+    props.deleteProperty(key);
+  } else {
+    props.setProperty(key, JSON.stringify(state));
+  }
+}
+
+function jsonOut(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}`;
+
+const APPS_SCRIPT_ASSIGNMENT_V4 = `// Class Register — Assignment Sheet API v4 (2-Way Roster Sync + Auto-Reset to 0)
+const CFG = { firstStudentRow: 2, rollCol: 1, symbolCol: 2, nameCol: 3, firstAssignmentCol: 5, totalAssignments: 8 };
+
+function getTargetSheet(section) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (section) {
+    const byName = ss.getSheetByName(section);
+    if (byName) return byName;
+  }
+  return ss.getSheets()[0];
+}
+
+function readRoster(sheet) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow < CFG.firstStudentRow) return [];
+  const rows = sheet.getRange(CFG.firstStudentRow, 1, lastRow - CFG.firstStudentRow + 1, 3).getValues();
+  const students = [];
+  for (let i = 0; i < rows.length; i++) {
+    const id = String(rows[i][CFG.symbolCol - 1] || '').trim();
+    const name = String(rows[i][CFG.nameCol - 1] || '').trim();
+    if (!id && !name) continue;
+    students.push({ roll: students.length + 1, id, name });
+  }
+  return students;
+}
+
+function renumberRolls(sheet) {
+  const students = readRoster(sheet);
+  for (let i = 0; i < students.length; i++) {
+    sheet.getRange(CFG.firstStudentRow + i, CFG.rollCol).setValue(i + 1);
+  }
+}
+
+function clearAssignmentRow(sheet, row) {
+  const range = sheet.getRange(row, CFG.firstAssignmentCol, 1, CFG.totalAssignments);
+  range.clearContent();
+  range.clearNote();
+}
+
+function doGet(e) {
+  const p = (e && e.parameter) || {};
+  const sheet = getTargetSheet(p.section);
+
+  if (p.action === 'getRoster') {
+    return jsonOut({ ok: true, api: 'assignment-api v4', students: readRoster(sheet) });
+  }
+
+  if (p.action === 'getStudent' && p.roll) {
+    const roll = Number(p.roll);
+    const row = CFG.firstStudentRow + roll - 1;
+    const id = String(sheet.getRange(row, CFG.symbolCol).getValue() || '').trim();
+    const name = String(sheet.getRange(row, CFG.nameCol).getValue() || '').trim();
+    const range = sheet.getRange(row, CFG.firstAssignmentCol, 1, CFG.totalAssignments);
+    const marks = range.getValues()[0].map(v => v === '' ? '' : String(v));
+    const notes = range.getNotes()[0].map(n => n || '');
+    return jsonOut({ ok: true, roll, id, name, marks, notes });
+  }
+
+  return jsonOut({ ok: true, api: 'assignment-api v4', students: readRoster(sheet), liveConfig: CFG });
+}
+
+function doPost(e) {
+  const body = JSON.parse(e.postData.contents || '{}');
+  const sheet = getTargetSheet(body.section);
+  const action = body.action || 'saveStudent';
+
+  if (action === 'updateStudent') {
+    const row = CFG.firstStudentRow + Number(body.roll) - 1;
+    if (body.id) sheet.getRange(row, CFG.symbolCol).setValue(body.id);
+    if (body.name) sheet.getRange(row, CFG.nameCol).setValue(body.name);
+    if (body.resetData) clearAssignmentRow(sheet, row);
+    return jsonOut({ ok: true, actionHandled: true });
+  }
+  if (action === 'addStudent') {
+    const students = readRoster(sheet);
+    const row = CFG.firstStudentRow + students.length;
+    sheet.getRange(row, CFG.rollCol).setValue(students.length + 1);
+    sheet.getRange(row, CFG.symbolCol).setValue(body.id || '');
+    sheet.getRange(row, CFG.nameCol).setValue(body.name || '');
+    clearAssignmentRow(sheet, row);
+    return jsonOut({ ok: true, actionHandled: true, roll: students.length + 1 });
+  }
+  if (action === 'deleteStudent') {
+    const row = CFG.firstStudentRow + Number(body.roll) - 1;
+    sheet.deleteRow(row);
+    renumberRolls(sheet);
+    return jsonOut({ ok: true, actionHandled: true });
+  }
+  if (action === 'resetStudentData') {
+    const row = CFG.firstStudentRow + Number(body.roll) - 1;
+    clearAssignmentRow(sheet, row);
+    return jsonOut({ ok: true, actionHandled: true });
+  }
+  if (action === 'syncRoster' && Array.isArray(body.students)) {
+    const resetSet = {};
+    (body.rollsToReset || []).forEach(r => { resetSet[Number(r)] = true; });
+    body.students.forEach((s, i) => {
+      const row = CFG.firstStudentRow + i;
+      sheet.getRange(row, CFG.rollCol).setValue(i + 1);
+      sheet.getRange(row, CFG.symbolCol).setValue(s.id || '');
+      sheet.getRange(row, CFG.nameCol).setValue(s.name || '');
+      if (resetSet[i + 1]) clearAssignmentRow(sheet, row);
+    });
+    const prevLast = sheet.getLastRow();
+    const newLast = CFG.firstStudentRow + body.students.length - 1;
+    if (prevLast > newLast) {
+      sheet.deleteRows(newLast + 1, prevLast - newLast);
+    }
+    return jsonOut({ ok: true, actionHandled: true });
+  }
+
+  // Default: saveStudent
+  const row = CFG.firstStudentRow + Number(body.roll) - 1;
+  (body.updates || []).forEach(u => {
+    const col = CFG.firstAssignmentCol + Number(u.index) - 1;
+    const cell = sheet.getRange(row, col);
+    cell.setValue(u.mark === '' ? '' : Number(u.mark));
+    cell.setNote(u.note || '');
+  });
+  return jsonOut({ ok: true, actionHandled: true });
+}
+
+function onEdit(e) {
+  if (!e || !e.range) return;
+  const sheet = e.range.getSheet();
+  const row = e.range.getRow();
+  const col = e.range.getColumn();
+  if (row < CFG.firstStudentRow) return;
+  if (col !== CFG.symbolCol && col !== CFG.nameCol) return;
+
+  const props = PropertiesService.getDocumentProperties();
+  const key = 'assign_edit_' + sheet.getName() + '_' + row;
+  const state = JSON.parse(props.getProperty(key) || '{}');
+  const hadOldVal = e.oldValue !== undefined && String(e.oldValue).trim() !== '';
+  const id = String(sheet.getRange(row, CFG.symbolCol).getValue() || '').trim();
+  const name = String(sheet.getRange(row, CFG.nameCol).getValue() || '').trim();
+
+  if (!hadOldVal) {
+    if (id && name) {
+      clearAssignmentRow(sheet, row);
+      props.deleteProperty(key);
+    }
+    return;
+  }
+
+  if (col === CFG.symbolCol) state.idChanged = true;
+  if (col === CFG.nameCol) state.nameChanged = true;
+
+  if (state.idChanged && state.nameChanged) {
+    clearAssignmentRow(sheet, row);
+    props.deleteProperty(key);
+  } else {
+    props.setProperty(key, JSON.stringify(state));
+  }
+}
+
+function jsonOut(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}`;
+
 // Global functions and rosters exposed for HTML click handlers
 window.STUDENTS_XI_B1 = STUDENTS_XI_B1;
 window.STUDENTS_XI_B2 = STUDENTS_XI_B2;
@@ -1107,3 +2240,23 @@ window.logout = logout;
 window.openPasscodeModal = openPasscodeModal;
 window.closePasscodeModal = closePasscodeModal;
 window.submitResetPassword = submitResetPassword;
+
+// New roster & sync handlers
+window.syncRosterFromSheet = syncRosterFromSheet;
+window.renderRosterList = renderRosterList;
+window.openEditStudentModal = openEditStudentModal;
+window.openEditCurrentRecordStudent = openEditCurrentRecordStudent;
+window.openEditCurrentAttStudent = openEditCurrentAttStudent;
+window.closeEditStudentModal = closeEditStudentModal;
+window.onEditStudentFieldsChange = onEditStudentFieldsChange;
+window.toggleRemoveConfirm = toggleRemoveConfirm;
+window.submitEditStudent = submitEditStudent;
+window.submitDeleteStudent = submitDeleteStudent;
+window.openAddStudentModal = openAddStudentModal;
+window.closeAddStudentModal = closeAddStudentModal;
+window.submitAddStudent = submitAddStudent;
+window.openScriptSyncModal = openScriptSyncModal;
+window.closeScriptSyncModal = closeScriptSyncModal;
+window.switchSyncTab = switchSyncTab;
+window.submitBulkPasteSync = submitBulkPasteSync;
+window.copyScriptCode = copyScriptCode;
