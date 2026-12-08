@@ -40,7 +40,7 @@ function getScriptUrl(classKey, section, mode) {
 
   if (cKey.includes('bbs')) {
     if (m === 'attendance') {
-      return process.env.API_BBS_ATT || '';
+      return process.env.API_BBS_ATT || process.env.API_BBS || '';
     } else {
       return process.env.API_BBS_ASSIGN || '';
     }
@@ -192,11 +192,17 @@ async function handleSyncAsSheet(classKey, section) {
   const hasAssign = isValidUrl(assignUrl);
 
   if (!hasAtt && !hasAssign) {
+    const cKey = String(classKey || '').toLowerCase();
+    const hint = cKey.includes('bbs')
+      ? 'Set API_BBS_ATT in Netlify Environment variables and trigger a new deploy.'
+      : cKey.includes('bca')
+        ? 'Set API_BCA_ATT / API_BCA_ASSIGN in Netlify Environment variables and trigger a new deploy.'
+        : 'Set API_CSIT_ATT / API_CSIT_ASSIGN in Netlify Environment variables and trigger a new deploy.';
     return {
       statusCode: 400,
       body: {
         ok: false,
-        error: 'No Google Sheet API URL is configured in environment variables for this class.'
+        error: `No Google Sheet API URL is configured in environment variables for this class. ${hint}`
       }
     };
   }
