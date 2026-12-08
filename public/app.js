@@ -214,8 +214,10 @@ document.addEventListener("DOMContentLoaded", () => {
   hydrateRostersFromCache();
 
   // Populate Apps Script v4 templates (shown only if sheet script needs updating)
+  const combinedCodeEl = document.getElementById("combinedScriptCode");
   const attCodeEl = document.getElementById("attScriptCode");
   const assignCodeEl = document.getElementById("assignScriptCode");
+  if (combinedCodeEl) combinedCodeEl.textContent = APPS_SCRIPT_COMBINED_V4;
   if (attCodeEl) attCodeEl.textContent = APPS_SCRIPT_ATTENDANCE_V4;
   if (assignCodeEl) assignCodeEl.textContent = APPS_SCRIPT_ASSIGNMENT_V4;
 
@@ -741,9 +743,9 @@ async function confirmSyncAsSheet() {
 function openScriptHelpModal(msg) {
   const msgEl = document.getElementById("scriptHelpMsg");
   if (msgEl && msg) {
-    msgEl.innerText = msg + " Paste the updated code below into Extensions → Apps Script in your Google Sheet and redeploy.";
+    msgEl.innerText = msg + " If you use 1 Google Sheet file with 4 tabs, paste the Combined (1 Sheet) script into Extensions → Apps Script and redeploy a new version.";
   }
-  switchScriptHelpTab("att");
+  switchScriptHelpTab("combined");
   document.getElementById("scriptHelpModal").classList.remove("hidden");
 }
 
@@ -752,8 +754,10 @@ function closeScriptHelpModal() {
 }
 
 function switchScriptHelpTab(tab) {
+  document.getElementById("tabBtnCombined")?.classList.toggle("active", tab === "combined");
   document.getElementById("tabBtnAtt")?.classList.toggle("active", tab === "att");
   document.getElementById("tabBtnAssign")?.classList.toggle("active", tab === "assign");
+  document.getElementById("syncTabCombined")?.classList.toggle("hidden", tab !== "combined");
   document.getElementById("syncTabAtt")?.classList.toggle("hidden", tab !== "att");
   document.getElementById("syncTabAssign")?.classList.toggle("hidden", tab !== "assign");
 }
@@ -1264,6 +1268,119 @@ async function saveRecord(nextAction) {
 }
 
 // ================= GOOGLE APPS SCRIPT v4 TEMPLATES =================
+const APPS_SCRIPT_COMBINED_V4 = `// Class Register — Combined Attendance + Assignment API v4 (1 Sheet File)
+const CFG = {
+  firstStudentRow: 2,
+  rollCol: 1,
+  symbolCol: 2,
+  nameCol: 3,
+  firstDayCol: 5,
+  firstAssignmentCol: 5,
+  totalAssignments: 8
+};
+
+function getSheetForMode(mode, section) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sec = String(section || '').trim();
+  const isAssign = String(mode || '').toLowerCase() === 'assignment';
+  const names = isAssign
+    ? ['Assignments_' + sec, 'Assignment_' + sec, 'Assignments', sec]
+    : ['Attendance_' + sec, 'Attendance', sec];
+  for (let i = 0; i < names.length; i++) {
+    if (names[i]) {
+      const sh = ss.getSheetByName(names[i]);
+      if (sh) return sh;
+    }
+  }
+  return ss.getSheets()[0];
+}
+
+function readRoster(sheet) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow < CFG.firstStudentRow) return [];
+  const rows = sheet.getRange(CFG.firstStudentRow, 1, lastRow - CFG.firstStudentRow + 1, 3).getValues();
+  const students = [];
+  for (let i = 0; i < rows.length; i++) {
+    const rollCell = String(rows[i][CFG.rollCol - 1] || '').trim().toLowerCase();
+    const id = String(rows[i][CFG.symbolCol - 1] || '').trim();
+    const name = String(rows[i][CFG.nameCol - 1] || '').trim();
+    if (rollCell === 'total' || (!id && !name)) continue;
+    students.push({ roll: students.length + 1, id, name });
+  }
+  return students;
+}
+
+function getLastDay(sheet) {
+  const lastCol = sheet.getLastColumn();
+  if (lastCol < CFG.firstDayCol) return 0;
+  const studentCount = readRoster(sheet).length;
+  if (studentCount === 0) return 0;
+  const headers = sheet.getRange(1, CFG.firstDayCol, 1, lastCol - CFG.firstDayCol + 1).getValues()[0];
+  const grid = sheet.getRange(CFG.firstStudentRow, CFG.firstDayCol, studentCount, lastCol - CFG.firstDayCol + 1).getValues();
+  let maxDay = 0;
+  for (let c = 0; c < headers.length; c++) {
+    const h = String(headers[c] || '').trim().replace(/^Day\\s*/i, '');
+    if (!/^\\d+$/.test(h)) continue;
+    const dayNum = Number(h);
+    const hasData = grid.some(row => row[c] !== '' && row[c] !== null && row[c] !== undefined);
+    if (hasData && dayNum > maxDay) maxDay = dayNum;
+  }
+  return maxDay;
+}
+
+function doGet(e) {
+  const p = (e && e.parameter) || {};
+  if (p.action === 'getStudent' && p.roll) {
+    const sheet = getSheetForMode('assignment', p.section);
+    const roll = Number(p.roll);
+    const row = CFG.firstStudentRow + roll - 1;
+    const id = String(sheet.getRange(row, CFG.symbolCol).getValue() || '').trim();
+    const name = String(sheet.getRange(row, CFG.nameCol).getValue() || '').trim();
+    const range = sheet.getRange(row, CFG.firstAssignmentCol, 1, CFG.totalAssignments);
+    const marks = range.getValues()[0].map(v => v === '' ? '' : String(v));
+    const notes = range.getNotes()[0].map(n => n || '');
+    return jsonOut({ ok: true, roll, id, name, marks, notes });
+  }
+
+  const attSheet = getSheetForMode('attendance', p.section);
+  const modeSheet = p.mode === 'assignment' ? getSheetForMode('assignment', p.section) : attSheet;
+  const students = readRoster(modeSheet);
+  const lastDay = getLastDay(attSheet);
+  return jsonOut({ ok: true, status: 'success', lastDay, students });
+}
+
+function doPost(e) {
+  const body = JSON.parse(e.postData.contents || '{}');
+  if (Array.isArray(body.updates) || body.action === 'saveStudent' || body.mode === 'assignment') {
+    const sheet = getSheetForMode('assignment', body.section);
+    const row = CFG.firstStudentRow + Number(body.roll) - 1;
+    (body.updates || []).forEach(u => {
+      const col = CFG.firstAssignmentCol + Number(u.index) - 1;
+      const cell = sheet.getRange(row, col);
+      cell.setValue(u.mark === '' ? '' : Number(u.mark));
+      cell.setNote(u.note || '');
+    });
+    return jsonOut({ ok: true, actionHandled: true });
+  }
+
+  const sheet = getSheetForMode('attendance', body.section);
+  const col = CFG.firstDayCol + Number(body.targetDay) - 1;
+  const headerCell = sheet.getRange(1, col);
+  if (!String(headerCell.getValue() || '').trim()) {
+    headerCell.setValue(Number(body.targetDay));
+  }
+  const att = body.attendance || [];
+  for (let i = 0; i < att.length; i++) {
+    sheet.getRange(CFG.firstStudentRow + i, col).setValue(att[i]);
+  }
+  if (body.comment) headerCell.setNote(body.comment);
+  return jsonOut({ ok: true, status: 'success', savedDay: body.targetDay });
+}
+
+function jsonOut(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}`;
+
 const APPS_SCRIPT_ATTENDANCE_V4 = `// Class Register — Attendance Sheet API v4
 const CFG = { firstStudentRow: 2, rollCol: 1, symbolCol: 2, nameCol: 3, sectionCol: 4, firstDayCol: 5 };
 

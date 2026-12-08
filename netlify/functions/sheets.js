@@ -222,19 +222,19 @@ async function handleSyncAsSheet(classKey, section) {
 
   // Fetch from Attendance Sheet & Assignment Sheet in parallel
   const [attRosterRes, assignRosterRes] = await Promise.all([
-    hasAtt ? fetchJsonFromScript(attUrl, { action: 'getRoster', section }) : Promise.resolve(null),
-    hasAssign ? fetchJsonFromScript(assignUrl, { action: 'getRoster', section }) : Promise.resolve(null)
+    hasAtt ? fetchJsonFromScript(attUrl, { action: 'getRoster', mode: 'attendance', section }) : Promise.resolve(null),
+    hasAssign ? fetchJsonFromScript(assignUrl, { action: 'getRoster', mode: 'assignment', section }) : Promise.resolve(null)
   ]);
 
   let attData = attRosterRes;
   if (hasAtt && (!attData || (!extractStudentsFromResponse(attData) && attData.lastDay === undefined))) {
-    const fallbackAtt = await fetchJsonFromScript(attUrl, { section });
+    const fallbackAtt = await fetchJsonFromScript(attUrl, { mode: 'attendance', section });
     if (fallbackAtt) attData = fallbackAtt;
   }
 
   let assignData = assignRosterRes;
   if (hasAssign && (!assignData || !extractStudentsFromResponse(assignData))) {
-    const fallbackAssign = await fetchJsonFromScript(assignUrl, { section });
+    const fallbackAssign = await fetchJsonFromScript(assignUrl, { mode: 'assignment', section });
     if (fallbackAssign) assignData = fallbackAssign;
   }
 
@@ -515,9 +515,12 @@ export const handler = async (event) => {
     if (event.httpMethod === 'GET') {
       const urlObj = new URL(targetUrl);
       for (const [key, value] of Object.entries(query)) {
-        if (!['classKey', 'mode'].includes(key)) {
+        if (key !== 'classKey') {
           urlObj.searchParams.set(key, String(value));
         }
+      }
+      if (mode && !urlObj.searchParams.has('mode')) {
+        urlObj.searchParams.set('mode', mode);
       }
       if (section && !urlObj.searchParams.has('section')) {
         urlObj.searchParams.set('section', section);
