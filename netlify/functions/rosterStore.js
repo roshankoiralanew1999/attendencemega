@@ -306,8 +306,6 @@ export function replaceSectionFromSheet(classKey, section, { students, lastDay, 
 
   if (assignments && typeof assignments === 'object') {
     store.simulatedData.assignments[key] = assignments;
-  } else {
-    store.simulatedData.assignments[key] = {};
   }
 
   saveStore();

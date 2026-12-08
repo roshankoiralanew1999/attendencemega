@@ -218,7 +218,11 @@ async function handleSyncAsSheet(classKey, section) {
   const prevStudents = getRoster(classKey, section);
   let finalStudents = null;
   if (attStudents && assignStudents) {
-    if (rostersEqual(attStudents, prevStudents) && !rostersEqual(assignStudents, prevStudents)) {
+    const isCsitA2 = String(classKey).toLowerCase().includes('csit') && String(section).toUpperCase() === 'A2';
+    const a1Students = isCsitA2 ? getRoster(classKey, 'A1') : null;
+    if (a1Students && rostersEqual(attStudents, a1Students) && !rostersEqual(assignStudents, a1Students)) {
+      finalStudents = assignStudents;
+    } else if (rostersEqual(attStudents, prevStudents) && !rostersEqual(assignStudents, prevStudents)) {
       finalStudents = assignStudents;
     } else {
       finalStudents = attStudents;
@@ -255,7 +259,7 @@ async function handleSyncAsSheet(classKey, section) {
       body: {
         ok: false,
         needsScriptUpdate: true,
-        error: 'Connected to Google Sheet, but the Apps Script did not return student names. Update your Google Sheet Apps Script so doGet returns the student list.'
+        error: 'Connected to Google Sheet, but its Apps Script is still using the old version that does not return student names. Update the script in this Google Sheet and deploy a New version.'
       }
     };
   }
@@ -515,11 +519,20 @@ export const handler = async (event) => {
       // Auto-sync roster if the sheet response includes live students list
       const sheetStudents = extractStudentsFromResponse(responseData);
       if (sheetStudents) {
-        const cleanStudents = replaceSectionFromSheet(classKey, section, {
-          students: sheetStudents,
-          lastDay: responseData?.lastDay !== undefined ? Number(responseData.lastDay) : null
-        });
-        responseData.students = cleanStudents;
+        const isCsitA2Attendance = String(classKey).toLowerCase().includes('csit') &&
+          String(section).toUpperCase() === 'A2' &&
+          String(mode).toLowerCase() === 'attendance';
+        const a1Students = isCsitA2Attendance ? getRoster(classKey, 'A1') : null;
+        const curA2Students = isCsitA2Attendance ? getRoster(classKey, 'A2') : null;
+        if (isCsitA2Attendance && a1Students && rostersEqual(sheetStudents, a1Students) && curA2Students && !rostersEqual(curA2Students, a1Students)) {
+          responseData.students = curA2Students;
+        } else {
+          const cleanStudents = replaceSectionFromSheet(classKey, section, {
+            students: sheetStudents,
+            lastDay: responseData?.lastDay !== undefined ? Number(responseData.lastDay) : null
+          });
+          responseData.students = cleanStudents;
+        }
       } else if (action === 'getStudent' && responseData && responseData.ok && (responseData.name || responseData.id)) {
         const roll = Number(query.roll || responseData.roll);
         if (roll >= 1) {

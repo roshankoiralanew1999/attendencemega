@@ -742,7 +742,7 @@ async function confirmSyncAsSheet() {
 function openScriptHelpModal(msg) {
   const msgEl = document.getElementById("scriptHelpMsg");
   if (msgEl && msg) {
-    msgEl.innerText = msg + " If you use 1 Google Sheet file with 4 tabs, paste the Combined (1 Sheet) script into Extensions → Apps Script and redeploy a new version.";
+    msgEl.innerText = msg + " Copy the Combined (1 Sheet) script below into Extensions → Apps Script in that Google Sheet, save, then Deploy → Manage deployments → Edit (pencil) → Version: New version → Deploy.";
   }
   switchScriptHelpTab("combined");
   document.getElementById("scriptHelpModal").classList.remove("hidden");
@@ -1268,6 +1268,8 @@ async function saveRecord(nextAction) {
 
 // ================= GOOGLE APPS SCRIPT v4 TEMPLATES =================
 const APPS_SCRIPT_COMBINED_V4 = `// Class Register — Combined Attendance + Assignment API v4 (1 Sheet File)
+// Works for both CSIT (4 tabs: Attendence_A1, Attendence_A2, Assignments_A1, Assignments_A2)
+// and BCA (2 tabs: Attendance + Assignments)
 const CFG = {
   firstStudentRow: 2,
   rollCol: 1,
@@ -1283,7 +1285,9 @@ function getSheetForMode(mode, section) {
   const sheets = ss.getSheets();
   const sec = String(section || '').trim().toLowerCase();
   const isAssign = String(mode || '').toLowerCase() === 'assignment';
-  const modeWords = isAssign ? ['assignment', 'assignments'] : ['attendance', 'attendence'];
+  const modeWords = isAssign
+    ? ['assignment', 'assignments', 'assign', 'marks', 'mark']
+    : ['attendance', 'attendence', 'att'];
 
   if (sec && sec !== 'main') {
     for (let i = 0; i < sheets.length; i++) {
@@ -1306,7 +1310,20 @@ function getSheetForMode(mode, section) {
       }
     }
   }
+  if (isAssign && sheets.length >= 2) {
+    return sheets[1];
+  }
   return sheets[0];
+}
+
+function getFirstDataCol(sheet, fallbackCol) {
+  const lastCol = sheet.getLastColumn();
+  if (lastCol < 4) return fallbackCol;
+  const h4 = String(sheet.getRange(1, 4).getValue() || '').trim().toLowerCase();
+  if (/^(day\\s*)?1$/.test(h4) || /^(a|assign|assignment)\\s*1$/.test(h4)) {
+    return 4;
+  }
+  return fallbackCol;
 }
 
 function readRoster(sheet) {
@@ -1318,7 +1335,7 @@ function readRoster(sheet) {
     const rollCell = String(rows[i][CFG.rollCol - 1] || '').trim().toLowerCase();
     const id = String(rows[i][CFG.symbolCol - 1] || '').trim();
     const name = String(rows[i][CFG.nameCol - 1] || '').trim();
-    if (rollCell === 'total' || (!id && !name)) continue;
+    if (rollCell.indexOf('total') !== -1 || name.toLowerCase() === 'total' || (!id && !name)) continue;
     students.push({ roll: students.length + 1, id, name });
   }
   return students;
@@ -1327,7 +1344,8 @@ function readRoster(sheet) {
 function readAllAssignments(sheet, studentCount) {
   const assignments = {};
   if (studentCount <= 0) return assignments;
-  const range = sheet.getRange(CFG.firstStudentRow, CFG.firstAssignmentCol, studentCount, CFG.totalAssignments);
+  const startCol = getFirstDataCol(sheet, CFG.firstAssignmentCol);
+  const range = sheet.getRange(CFG.firstStudentRow, startCol, studentCount, CFG.totalAssignments);
   const vals = range.getValues();
   const notes = range.getNotes();
   for (let i = 0; i < vals.length; i++) {
@@ -1340,12 +1358,13 @@ function readAllAssignments(sheet, studentCount) {
 }
 
 function getLastDay(sheet) {
+  const startCol = getFirstDataCol(sheet, CFG.firstDayCol);
   const lastCol = sheet.getLastColumn();
-  if (lastCol < CFG.firstDayCol) return 0;
+  if (lastCol < startCol) return 0;
   const studentCount = readRoster(sheet).length;
   if (studentCount === 0) return 0;
-  const headers = sheet.getRange(1, CFG.firstDayCol, 1, lastCol - CFG.firstDayCol + 1).getValues()[0];
-  const grid = sheet.getRange(CFG.firstStudentRow, CFG.firstDayCol, studentCount, lastCol - CFG.firstDayCol + 1).getValues();
+  const headers = sheet.getRange(1, startCol, 1, lastCol - startCol + 1).getValues()[0];
+  const grid = sheet.getRange(CFG.firstStudentRow, startCol, studentCount, lastCol - startCol + 1).getValues();
   let maxDay = 0;
   for (let c = 0; c < headers.length; c++) {
     const h = String(headers[c] || '').trim().replace(/^Day\\s*/i, '');
@@ -1361,11 +1380,12 @@ function doGet(e) {
   const p = (e && e.parameter) || {};
   if (p.action === 'getStudent' && p.roll) {
     const sheet = getSheetForMode('assignment', p.section);
+    const startCol = getFirstDataCol(sheet, CFG.firstAssignmentCol);
     const roll = Number(p.roll);
     const row = CFG.firstStudentRow + roll - 1;
     const id = String(sheet.getRange(row, CFG.symbolCol).getValue() || '').trim();
     const name = String(sheet.getRange(row, CFG.nameCol).getValue() || '').trim();
-    const range = sheet.getRange(row, CFG.firstAssignmentCol, 1, CFG.totalAssignments);
+    const range = sheet.getRange(row, startCol, 1, CFG.totalAssignments);
     const marks = range.getValues()[0].map(v => v === '' ? '' : String(v));
     const notes = range.getNotes()[0].map(n => n || '');
     return jsonOut({ ok: true, roll, id, name, marks, notes });
@@ -1387,9 +1407,10 @@ function doPost(e) {
   const body = JSON.parse(e.postData.contents || '{}');
   if (Array.isArray(body.updates) || body.action === 'saveStudent' || body.mode === 'assignment') {
     const sheet = getSheetForMode('assignment', body.section);
+    const startCol = getFirstDataCol(sheet, CFG.firstAssignmentCol);
     const row = CFG.firstStudentRow + Number(body.roll) - 1;
     (body.updates || []).forEach(u => {
-      const col = CFG.firstAssignmentCol + Number(u.index) - 1;
+      const col = startCol + Number(u.index) - 1;
       const cell = sheet.getRange(row, col);
       cell.setValue(u.mark === '' ? '' : Number(u.mark));
       cell.setNote(u.note || '');
@@ -1398,7 +1419,8 @@ function doPost(e) {
   }
 
   const sheet = getSheetForMode('attendance', body.section);
-  const col = CFG.firstDayCol + Number(body.targetDay) - 1;
+  const startCol = getFirstDataCol(sheet, CFG.firstDayCol);
+  const col = startCol + Number(body.targetDay) - 1;
   const headerCell = sheet.getRange(1, col);
   if (!String(headerCell.getValue() || '').trim()) {
     headerCell.setValue(Number(body.targetDay));
@@ -1416,7 +1438,7 @@ function jsonOut(obj) {
 }`;
 
 const APPS_SCRIPT_ATTENDANCE_V4 = `// Class Register — Attendance Sheet API v4
-const CFG = { firstStudentRow: 2, rollCol: 1, symbolCol: 2, nameCol: 3, sectionCol: 4, firstDayCol: 5 };
+const CFG = { firstStudentRow: 2, rollCol: 1, symbolCol: 2, nameCol: 3, firstDayCol: 5 };
 
 function getTargetSheet(section) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -1434,6 +1456,12 @@ function getTargetSheet(section) {
   return sheets[0];
 }
 
+function getFirstDataCol(sheet) {
+  if (sheet.getLastColumn() < 4) return CFG.firstDayCol;
+  const h4 = String(sheet.getRange(1, 4).getValue() || '').trim().toLowerCase();
+  return /^(day\\s*)?1$/.test(h4) ? 4 : CFG.firstDayCol;
+}
+
 function readRoster(sheet) {
   const lastRow = sheet.getLastRow();
   if (lastRow < CFG.firstStudentRow) return [];
@@ -1443,19 +1471,20 @@ function readRoster(sheet) {
     const rollCell = String(rows[i][CFG.rollCol - 1] || '').trim().toLowerCase();
     const id = String(rows[i][CFG.symbolCol - 1] || '').trim();
     const name = String(rows[i][CFG.nameCol - 1] || '').trim();
-    if (rollCell === 'total' || (!id && !name)) continue;
+    if (rollCell.indexOf('total') !== -1 || name.toLowerCase() === 'total' || (!id && !name)) continue;
     students.push({ roll: students.length + 1, id, name });
   }
   return students;
 }
 
 function getLastDay(sheet) {
+  const startCol = getFirstDataCol(sheet);
   const lastCol = sheet.getLastColumn();
-  if (lastCol < CFG.firstDayCol) return 0;
+  if (lastCol < startCol) return 0;
   const studentCount = readRoster(sheet).length;
   if (studentCount === 0) return 0;
-  const headers = sheet.getRange(1, CFG.firstDayCol, 1, lastCol - CFG.firstDayCol + 1).getValues()[0];
-  const grid = sheet.getRange(CFG.firstStudentRow, CFG.firstDayCol, studentCount, lastCol - CFG.firstDayCol + 1).getValues();
+  const headers = sheet.getRange(1, startCol, 1, lastCol - startCol + 1).getValues()[0];
+  const grid = sheet.getRange(CFG.firstStudentRow, startCol, studentCount, lastCol - startCol + 1).getValues();
   let maxDay = 0;
   for (let c = 0; c < headers.length; c++) {
     const h = String(headers[c] || '').trim().replace(/^Day\\s*/i, '');
@@ -1478,7 +1507,8 @@ function doGet(e) {
 function doPost(e) {
   const body = JSON.parse(e.postData.contents || '{}');
   const sheet = getTargetSheet(body.section);
-  const col = CFG.firstDayCol + Number(body.targetDay) - 1;
+  const startCol = getFirstDataCol(sheet);
+  const col = startCol + Number(body.targetDay) - 1;
   const headerCell = sheet.getRange(1, col);
   if (!String(headerCell.getValue() || '').trim()) {
     headerCell.setValue(Number(body.targetDay));
@@ -1514,6 +1544,12 @@ function getTargetSheet(section) {
   return sheets[0];
 }
 
+function getFirstDataCol(sheet) {
+  if (sheet.getLastColumn() < 4) return CFG.firstAssignmentCol;
+  const h4 = String(sheet.getRange(1, 4).getValue() || '').trim().toLowerCase();
+  return /^(a|assign|assignment)?\\s*1$/.test(h4) ? 4 : CFG.firstAssignmentCol;
+}
+
 function readRoster(sheet) {
   const lastRow = sheet.getLastRow();
   if (lastRow < CFG.firstStudentRow) return [];
@@ -1523,7 +1559,7 @@ function readRoster(sheet) {
     const rollCell = String(rows[i][CFG.rollCol - 1] || '').trim().toLowerCase();
     const id = String(rows[i][CFG.symbolCol - 1] || '').trim();
     const name = String(rows[i][CFG.nameCol - 1] || '').trim();
-    if (rollCell === 'total' || (!id && !name)) continue;
+    if (rollCell.indexOf('total') !== -1 || name.toLowerCase() === 'total' || (!id && !name)) continue;
     students.push({ roll: students.length + 1, id, name });
   }
   return students;
@@ -1532,13 +1568,14 @@ function readRoster(sheet) {
 function doGet(e) {
   const p = (e && e.parameter) || {};
   const sheet = getTargetSheet(p.section);
+  const startCol = getFirstDataCol(sheet);
 
   if (p.action === 'getStudent' && p.roll) {
     const roll = Number(p.roll);
     const row = CFG.firstStudentRow + roll - 1;
     const id = String(sheet.getRange(row, CFG.symbolCol).getValue() || '').trim();
     const name = String(sheet.getRange(row, CFG.nameCol).getValue() || '').trim();
-    const range = sheet.getRange(row, CFG.firstAssignmentCol, 1, CFG.totalAssignments);
+    const range = sheet.getRange(row, startCol, 1, CFG.totalAssignments);
     const marks = range.getValues()[0].map(v => v === '' ? '' : String(v));
     const notes = range.getNotes()[0].map(n => n || '');
     return jsonOut({ ok: true, roll, id, name, marks, notes });
@@ -1550,9 +1587,10 @@ function doGet(e) {
 function doPost(e) {
   const body = JSON.parse(e.postData.contents || '{}');
   const sheet = getTargetSheet(body.section);
+  const startCol = getFirstDataCol(sheet);
   const row = CFG.firstStudentRow + Number(body.roll) - 1;
   (body.updates || []).forEach(u => {
-    const col = CFG.firstAssignmentCol + Number(u.index) - 1;
+    const col = startCol + Number(u.index) - 1;
     const cell = sheet.getRange(row, col);
     cell.setValue(u.mark === '' ? '' : Number(u.mark));
     cell.setNote(u.note || '');
