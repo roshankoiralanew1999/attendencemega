@@ -97,7 +97,8 @@ const DEFAULT_ROSTERS = {
     { id: "BCA-25-026", name: "SULAV TIWARI" },
     { id: "BCA-25-027", name: "SUSMITA DAHAL" },
     { id: "BCA-25-028", name: "YUBRAJ BASNET" }
-  ]
+  ],
+  bbs_Main: []
 };
 
 let memoryStore = null;
@@ -111,8 +112,9 @@ function getStorePath() {
 
 export function makeSectionKey(classKey, section) {
   const cKey = String(classKey || 'csit').toLowerCase().replace(/[^a-z0-9]/g, '');
-  const sec = String(section || (cKey.includes('bca') ? 'Main' : 'A1')).trim();
+  const sec = String(section || ((cKey.includes('bca') || cKey.includes('bbs')) ? 'Main' : 'A1')).trim();
   if (cKey.includes('bca')) return 'bca_Main';
+  if (cKey.includes('bbs')) return 'bbs_Main';
   return `${cKey}_${sec.toUpperCase()}`;
 }
 

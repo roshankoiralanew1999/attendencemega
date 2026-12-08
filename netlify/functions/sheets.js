@@ -38,6 +38,14 @@ function getScriptUrl(classKey, section, mode) {
     }
   }
 
+  if (cKey.includes('bbs')) {
+    if (m === 'attendance') {
+      return process.env.API_BBS_ATT || '';
+    } else {
+      return process.env.API_BBS_ASSIGN || '';
+    }
+  }
+
   return '';
 }
 
@@ -437,7 +445,13 @@ export const handler = async (event) => {
       return {
         statusCode: 200,
         headers,
-        body: JSON.stringify({ ok: true, counts: getAllRosterCounts() })
+        body: JSON.stringify({
+          ok: true,
+          counts: getAllRosterCounts(),
+          capabilities: {
+            bbsAssignments: isValidUrl(process.env.API_BBS_ASSIGN)
+          }
+        })
       };
     }
 

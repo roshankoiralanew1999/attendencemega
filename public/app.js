@@ -108,6 +108,9 @@ const STUDENTS_BCA = [
   { id: "BCA-25-028", name: "YUBRAJ BASNET" }
 ];
 
+// BBS TU Default Roster (loaded from Google Sheet)
+const STUDENTS_BBS = [];
+
 // Class registry definitions
 const CLASSES_CONFIG = {
   csit: {
@@ -115,6 +118,7 @@ const CLASSES_CONFIG = {
     name: "Bsc Csit RJU",
     dept: "Computer Science & IT",
     hasSections: true,
+    hasAssignments: true,
     sections: {
       A1: { name: "Section A1", roster: STUDENTS_CSIT_A1 },
       A2: { name: "Section A2", roster: STUDENTS_CSIT_A2 }
@@ -125,8 +129,18 @@ const CLASSES_CONFIG = {
     name: "BCA RJU",
     dept: "Bachelor of Computer Application",
     hasSections: false,
+    hasAssignments: true,
     defaultSection: "Main",
     roster: STUDENTS_BCA
+  },
+  bbs: {
+    key: "bbs",
+    name: "BBS TU",
+    dept: "Bachelor of Business Studies",
+    hasSections: false,
+    hasAssignments: false,
+    defaultSection: "Main",
+    roster: STUDENTS_BBS
   }
 };
 
@@ -154,7 +168,9 @@ let rosterCounts = {};
 
 // ================= LOCAL SYNC CACHE =================
 function makeSecCacheKey(classKey, section) {
-  return classKey === "bca" ? "bca_Main" : `${classKey}_${String(section || "A1").toUpperCase()}`;
+  if (classKey === "bca") return "bca_Main";
+  if (classKey === "bbs") return "bbs_Main";
+  return `${classKey}_${String(section || "A1").toUpperCase()}`;
 }
 
 function readSyncedCache() {
@@ -320,6 +336,7 @@ function goHome() {
   currentRoll = 0;
   editedRows.clear();
   updateActiveSectionLabels();
+  renderHomeModeVisibility();
   renderHomeSyncSummary();
   go("scr-home");
 }
@@ -511,11 +528,18 @@ function updateClassCardCounts() {
   const cA1 = rosterCounts.csit_A1 ?? CLASSES_CONFIG.csit.sections.A1.roster.length;
   const cA2 = rosterCounts.csit_A2 ?? CLASSES_CONFIG.csit.sections.A2.roster.length;
   const cBca = rosterCounts.bca_Main ?? CLASSES_CONFIG.bca.roster.length;
+  const cBbs = rosterCounts.bbs_Main ?? CLASSES_CONFIG.bbs.roster.length;
 
   const elCsit = document.getElementById("classCountCsit");
   if (elCsit) elCsit.innerText = `Computer Science & IT · Sections A1 & A2 (${cA1 + cA2} students)`;
   const elBca = document.getElementById("classCountBca");
   if (elBca) elBca.innerText = `Bachelor of Computer Application · Direct Roster (${cBca} students)`;
+  const elBbs = document.getElementById("classCountBbs");
+  if (elBbs) {
+    elBbs.innerText = cBbs > 0
+      ? `Bachelor of Business Studies · Attendance Roster (${cBbs} students)`
+      : `Bachelor of Business Studies · Attendance Roster (Sync from sheet)`;
+  }
 }
 
 function updateActiveSectionLabels() {
@@ -523,10 +547,20 @@ function updateActiveSectionLabels() {
   const cfg = CLASSES_CONFIG[currentClassKey];
   if (!cfg.hasSections) {
     document.getElementById("modeClassLabel").innerText = cfg.name;
-    document.getElementById("modeSectionLabel").innerText = `${roster.length} students enrolled`;
+    document.getElementById("modeSectionLabel").innerText = roster.length > 0
+      ? `${roster.length} students enrolled`
+      : `Tap Sync as Sheet to load students`;
   } else {
     document.getElementById("modeClassLabel").innerText = `${cfg.name} · Section ${currentSection}`;
     document.getElementById("modeSectionLabel").innerText = `${roster.length} students`;
+  }
+}
+
+function renderHomeModeVisibility() {
+  const cfg = CLASSES_CONFIG[currentClassKey];
+  const assignCard = document.getElementById("assignModeCard");
+  if (assignCard && cfg) {
+    assignCard.classList.toggle("hidden", cfg.hasAssignments === false);
   }
 }
 
@@ -554,6 +588,10 @@ async function fetchRosterCounts() {
     if (!res.ok) return;
     const data = await res.json();
     if (data && data.ok && data.counts) {
+      if (data.capabilities && typeof data.capabilities.bbsAssignments === "boolean") {
+        CLASSES_CONFIG.bbs.hasAssignments = data.capabilities.bbsAssignments;
+        renderHomeModeVisibility();
+      }
       // Preserve localStorage synced counts if server cold-started to defaults
       const cache = readSyncedCache();
       const merged = { ...data.counts };
@@ -582,10 +620,11 @@ async function chooseClass(classKey) {
     return;
   }
 
-  if (classKey === "bca") {
+  if (classKey === "bca" || classKey === "bbs") {
     currentSection = "Main";
-    roster = getSectionRosterRef("bca", "Main");
+    roster = getSectionRosterRef(classKey, "Main");
     updateActiveSectionLabels();
+    renderHomeModeVisibility();
     renderHomeSyncSummary();
     go("scr-home");
     await syncRosterBackground();
@@ -624,6 +663,7 @@ async function chooseSection(secKey) {
   currentSection = secKey;
   roster = getSectionRosterRef(currentClassKey, secKey);
   updateActiveSectionLabels();
+  renderHomeModeVisibility();
   renderHomeSyncSummary();
   go("scr-home");
   await syncRosterBackground();
@@ -847,6 +887,12 @@ async function syncAttendanceDay() {
 function startAttendance(type) {
   hideErr("dayErr");
 
+  if (!Array.isArray(roster) || roster.length === 0) {
+    toast("No students loaded yet. Tap Sync as Sheet first.");
+    go("scr-home");
+    return;
+  }
+
   if (type === "next") {
     targetCol = nextCol;
   } else {
@@ -940,7 +986,7 @@ async function submitAttendance() {
     });
 
     const classLabel = CLASSES_CONFIG[currentClassKey].name;
-    const secLabel = currentSection && currentClassKey !== "bca" ? ` (${currentSection})` : "";
+    const secLabel = currentSection && CLASSES_CONFIG[currentClassKey].hasSections ? ` (${currentSection})` : "";
     document.getElementById("doneMsg").innerText =
       `Attendance for column ${targetCol} ${classLabel}${secLabel} saved to the sheet.`;
     go("scr-done");

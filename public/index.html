@@ -73,6 +73,15 @@
         <span class="chev">›</span>
       </button>
 
+      <button class="class-card" onclick="chooseClass('bbs')">
+        <span class="mode-icon green">📘</span>
+        <span>
+          <b>BBS TU</b>
+          <small id="classCountBbs">Bachelor of Business Studies · Attendance Roster (Sync from sheet)</small>
+        </span>
+        <span class="chev">›</span>
+      </button>
+
       <div style="margin-top: auto; padding-top: 24px; text-align: center;">
         <button class="link-btn" onclick="openPasscodeModal()">⚙ Change Passcode</button>
         <button class="link-btn" onclick="logout()" style="color:var(--accent);">Log out</button>
@@ -110,7 +119,7 @@
         <span class="chev">›</span>
       </button>
 
-      <button class="mode-card" onclick="chooseMode('assignment')">
+      <button class="mode-card" id="assignModeCard" onclick="chooseMode('assignment')">
         <span class="mode-icon red">📝</span>
         <span>
           <b>Assignments</b>
