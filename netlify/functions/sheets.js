@@ -1,12 +1,10 @@
-import { verifySessionToken } from './passcodeStore.js';
+import { getPasscode, verifySessionToken } from './passcodeStore.js';
 import {
   getRoster,
   getAllRosterCounts,
-  reconcileSheetRoster,
-  updateStudentInStore,
-  addStudentInStore,
-  deleteStudentInStore,
-  resetSimulatedStudentData,
+  normalizeStudentList,
+  replaceSectionFromSheet,
+  updateSingleStudentIdentity,
   getSimulatedAttendanceStore,
   saveSimulatedAttendanceDay,
   getSimulatedAssignmentRecord,
@@ -18,22 +16,17 @@ function getScriptUrl(classKey, section, mode) {
   const sec = String(section || '').toUpperCase().trim();
   const m = String(mode || '').toLowerCase();
 
-  const DEFAULT_CSIT_A1_ATT = "https://script.google.com/macros/s/AKfycbz3WvTIHJS8ugTDhMAFyqh9Ksnc3u-HRQX7qH6iG75Fk5B51K--xYJqvEKeLCSE3wVh/exec";
-  const DEFAULT_CSIT_A2_ATT = "https://script.google.com/macros/s/AKfycbzv9Ei1yBHx_NAHxZB8YLhS293ylH5m4awlPDvuXEBjx4QHi7IZpHvKnWaPn_q-XKQCnw/exec";
-  const DEFAULT_CSIT_A1_ASSIGN = "https://script.google.com/macros/s/AKfycbyK0GawIatsps0SM0lD7MfCY_PT3eJ8sf7WQQpvcGA8pJNo48V_sztdi0hQ5a7RXQIuBQ/exec";
-  const DEFAULT_CSIT_A2_ASSIGN = "https://script.google.com/macros/s/AKfycbyq5MDgXJtxMjdRXJk4ZyO0DerZCyRtj3nyackl_2nBjYh-FqdlAYRvjDuQqzTgTPGI/exec";
-
   if (cKey.includes('csit')) {
     if (m === 'attendance') {
       if (sec === 'A2') {
-        return process.env.API_CSIT_ATT_A2 || DEFAULT_CSIT_A2_ATT;
+        return process.env.API_CSIT_ATT_A2 || process.env.API_CSIT_ATT || '';
       }
-      return process.env.API_CSIT_ATT_A1 || process.env.API_CSIT_ATT || DEFAULT_CSIT_A1_ATT;
+      return process.env.API_CSIT_ATT_A1 || process.env.API_CSIT_ATT || '';
     } else {
       if (sec === 'A2') {
-        return process.env.API_CSIT_ASSIGN_A2 || DEFAULT_CSIT_A2_ASSIGN;
+        return process.env.API_CSIT_ASSIGN_A2 || process.env.API_CSIT_ASSIGN || '';
       }
-      return process.env.API_CSIT_ASSIGN_A1 || process.env.API_CSIT_ASSIGN || DEFAULT_CSIT_ASSIGN_A1_ASSIGN;
+      return process.env.API_CSIT_ASSIGN_A1 || process.env.API_CSIT_ASSIGN || '';
     }
   }
 
@@ -42,14 +35,6 @@ function getScriptUrl(classKey, section, mode) {
       return process.env.API_BCA_ATT || '';
     } else {
       return process.env.API_BCA_ASSIGN || '';
-    }
-  }
-
-  if (cKey.includes('xi') || cKey.includes('11')) {
-    if (m === 'attendance') {
-      return process.env.API_XI_ATT || process.env[`API_XI_ATT_${sec}`] || '';
-    } else {
-      return process.env.API_XI_ASSIGN || process.env[`API_XI_ASSIGN_${sec}`] || '';
     }
   }
 
@@ -65,7 +50,7 @@ async function fetchJsonFromScript(url, params = {}) {
   try {
     const urlObj = new URL(url);
     for (const [k, v] of Object.entries(params)) {
-      if (v !== undefined && v !== null) {
+      if (v !== undefined && v !== null && v !== '') {
         urlObj.searchParams.set(k, String(v));
       }
     }
@@ -77,7 +62,7 @@ async function fetchJsonFromScript(url, params = {}) {
     try {
       return JSON.parse(text);
     } catch {
-      return { ok: false, raw: text };
+      return { ok: false, raw: text, httpStatus: res.status };
     }
   } catch (err) {
     console.warn('Script GET failed:', err.message);
@@ -85,111 +70,244 @@ async function fetchJsonFromScript(url, params = {}) {
   }
 }
 
-async function postJsonToScript(url, payload) {
-  if (!isValidUrl(url)) return { skipped: true, ok: false };
-  try {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify(payload),
-      redirect: 'follow'
-    });
-    const text = await res.text();
-    try {
-      const parsed = JSON.parse(text);
-      return { ok: Boolean(parsed.ok || parsed.success || parsed.status === 'success'), data: parsed };
-    } catch {
-      return { ok: res.ok, raw: text };
-    }
-  } catch (err) {
-    console.warn('Script POST failed:', err.message);
-    return { ok: false, error: err.message };
-  }
-}
-
 function extractStudentsFromResponse(data) {
-  if (!data || typeof data !== 'object') return null;
-  const list = Array.isArray(data.students)
-    ? data.students
-    : Array.isArray(data.roster)
-      ? data.roster
-      : null;
-  if (!list || list.length === 0) return null;
-  // Ensure entries have at least a name or id
-  const valid = list.filter(item => item && (item.name || item.id || item.symbol));
-  return valid.length > 0 ? valid : null;
-}
+  if (!data) return null;
+  const candidate = Array.isArray(data)
+    ? data
+    : Array.isArray(data.students)
+      ? data.students
+      : Array.isArray(data.roster)
+        ? data.roster
+        : Array.isArray(data.rows)
+          ? data.rows
+          : Array.isArray(data.data)
+            ? data.data
+            : null;
+  if (!candidate || candidate.length === 0) return null;
 
-async function pushToBothSheets(classKey, section, payload) {
-  const attUrl = getScriptUrl(classKey, section, 'attendance');
-  const assignUrl = getScriptUrl(classKey, section, 'assignment');
-  const uniqueUrls = new Map();
-  if (isValidUrl(attUrl)) uniqueUrls.set('attendance', attUrl);
-  if (isValidUrl(assignUrl)) uniqueUrls.set('assignment', assignUrl);
-
-  const results = { attendance: false, assignment: false };
-  const tasks = [];
-  for (const [modeKey, url] of uniqueUrls.entries()) {
-    tasks.push(
-      postJsonToScript(url, { ...payload, section }).then(res => {
-        results[modeKey] = Boolean(res.ok && res.data && (res.data.actionHandled !== false));
-      })
-    );
-  }
-  await Promise.all(tasks);
-  return results;
-}
-
-async function syncChangesToSheets(classKey, section, changes, sourceMode) {
-  const attUrl = getScriptUrl(classKey, section, 'attendance');
-  const assignUrl = getScriptUrl(classKey, section, 'assignment');
-  if (!changes || changes.length === 0) return;
-
-  for (const ch of changes) {
-    // 1. For replaced or newly added students, erase previous data so they start from 0
-    if (ch.resetToZero && (ch.type === 'replaced' || ch.type === 'added')) {
-      const resetPayload = {
-        action: 'resetStudentData',
-        section,
-        roll: ch.roll,
-        id: ch.newId || ch.id || '',
-        name: ch.newName || ch.name || ''
-      };
-      await Promise.all([
-        isValidUrl(attUrl) ? postJsonToScript(attUrl, resetPayload) : Promise.resolve(),
-        isValidUrl(assignUrl) ? postJsonToScript(assignUrl, resetPayload) : Promise.resolve()
-      ]);
+  const valid = candidate.filter(item => {
+    if (Array.isArray(item)) return item.length >= 2 && (item[0] || item[1] || item[2]);
+    if (item && typeof item === 'object') {
+      return Boolean(
+        item.name || item.studentName || item.fullName ||
+        item.id || item.symbol || item.studentId || item.regNo
+      );
     }
+    return false;
+  });
 
-    // 2. Mirror student identity changes to the paired sheet so Attendance & Assignment sheets stay aligned
-    const targetUrl = sourceMode === 'attendance' ? assignUrl : sourceMode === 'assignment' ? attUrl : null;
-    if (targetUrl && isValidUrl(targetUrl)) {
-      if (ch.type === 'renamed' || ch.type === 'idUpdated' || ch.type === 'replaced') {
-        await postJsonToScript(targetUrl, {
-          action: 'updateStudent',
-          section,
-          roll: ch.roll,
-          id: ch.newId || ch.id || '',
-          name: ch.newName || ch.name || '',
-          resetData: Boolean(ch.resetToZero)
-        });
-      } else if (ch.type === 'added') {
-        await postJsonToScript(targetUrl, {
-          action: 'addStudent',
-          section,
-          roll: ch.roll,
-          id: ch.id || '',
-          name: ch.name || ''
-        });
-      } else if (ch.type === 'removed') {
-        await postJsonToScript(targetUrl, {
-          action: 'deleteStudent',
-          section,
-          roll: ch.roll
-        });
+  if (valid.length === 0) return null;
+  return normalizeStudentList(valid);
+}
+
+function rostersEqual(a, b) {
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (
+      String(a[i].id || '').trim().toUpperCase() !== String(b[i].id || '').trim().toUpperCase() ||
+      String(a[i].name || '').trim().toUpperCase() !== String(b[i].name || '').trim().toUpperCase()
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isHtmlResponse(data) {
+  return Boolean(data && typeof data.raw === 'string' && /^\s*</.test(data.raw));
+}
+
+async function probeStudentsFromAssignmentScript(assignUrl, section) {
+  if (!isValidUrl(assignUrl)) return null;
+  const first = await fetchJsonFromScript(assignUrl, {
+    action: 'getStudent',
+    roll: 1,
+    section
+  });
+  if (!first || !first.ok) return null;
+  const firstName = String(first.name ?? first.studentName ?? first.fullName ?? '').trim();
+  const firstId = String(first.id ?? first.symbol ?? first.studentId ?? '').trim();
+  if (!firstName && !firstId) return null;
+
+  const students = [{
+    roll: 1,
+    id: firstId || 'ROLL-001',
+    name: firstName || 'Student 1'
+  }];
+  const assignments = {
+    1: {
+      marks: Array.isArray(first.marks) ? first.marks : Array(8).fill(''),
+      notes: Array.isArray(first.notes) ? first.notes : Array(8).fill('')
+    }
+  };
+
+  const MAX_ROLL = 80;
+  const BATCH_SIZE = 10;
+  for (let start = 2; start <= MAX_ROLL; start += BATCH_SIZE) {
+    const rolls = [];
+    for (let r = start; r < start + BATCH_SIZE && r <= MAX_ROLL; r++) {
+      rolls.push(r);
+    }
+    const results = await Promise.all(
+      rolls.map(roll =>
+        fetchJsonFromScript(assignUrl, { action: 'getStudent', roll, section }).then(d => ({ roll, d }))
+      )
+    );
+    let hitEnd = false;
+    for (const { roll, d } of results) {
+      const name = String(d?.name ?? d?.studentName ?? d?.fullName ?? '').trim();
+      const id = String(d?.id ?? d?.symbol ?? d?.studentId ?? '').trim();
+      if (!d || !d.ok || (!name && !id)) {
+        hitEnd = true;
+        break;
+      }
+      students.push({
+        roll,
+        id: id || `ROLL-${String(roll).padStart(3, '0')}`,
+        name: name || `Student ${roll}`
+      });
+      assignments[roll] = {
+        marks: Array.isArray(d.marks) ? d.marks : Array(8).fill(''),
+        notes: Array.isArray(d.notes) ? d.notes : Array(8).fill('')
+      };
+    }
+    if (hitEnd) break;
+  }
+
+  return { students, assignments };
+}
+
+async function fetchAllAssignmentMarks(assignUrl, section, studentCount) {
+  const assignments = {};
+  if (!isValidUrl(assignUrl) || studentCount <= 0) return assignments;
+
+  const BATCH_SIZE = 10;
+  for (let start = 1; start <= studentCount; start += BATCH_SIZE) {
+    const rolls = [];
+    for (let r = start; r < start + BATCH_SIZE && r <= studentCount; r++) {
+      rolls.push(r);
+    }
+    const results = await Promise.all(
+      rolls.map(roll =>
+        fetchJsonFromScript(assignUrl, { action: 'getStudent', roll, section }).then(d => ({ roll, d }))
+      )
+    );
+    for (const { roll, d } of results) {
+      if (d && d.ok && Array.isArray(d.marks)) {
+        assignments[roll] = {
+          marks: d.marks,
+          notes: Array.isArray(d.notes) ? d.notes : Array(d.marks.length).fill('')
+        };
       }
     }
   }
+  return assignments;
+}
+
+async function handleSyncAsSheet(classKey, section) {
+  const attUrl = getScriptUrl(classKey, section, 'attendance');
+  const assignUrl = getScriptUrl(classKey, section, 'assignment');
+  const hasAtt = isValidUrl(attUrl);
+  const hasAssign = isValidUrl(assignUrl);
+
+  if (!hasAtt && !hasAssign) {
+    return {
+      statusCode: 400,
+      body: {
+        ok: false,
+        error: 'No Google Sheet API URL is configured in environment variables for this class.'
+      }
+    };
+  }
+
+  // Fetch from Attendance Sheet & Assignment Sheet in parallel
+  const [attRosterRes, assignRosterRes] = await Promise.all([
+    hasAtt ? fetchJsonFromScript(attUrl, { action: 'getRoster', section }) : Promise.resolve(null),
+    hasAssign ? fetchJsonFromScript(assignUrl, { action: 'getRoster', section }) : Promise.resolve(null)
+  ]);
+
+  let attData = attRosterRes;
+  if (hasAtt && (!attData || (!extractStudentsFromResponse(attData) && attData.lastDay === undefined))) {
+    const fallbackAtt = await fetchJsonFromScript(attUrl, { section });
+    if (fallbackAtt) attData = fallbackAtt;
+  }
+
+  let assignData = assignRosterRes;
+  if (hasAssign && (!assignData || !extractStudentsFromResponse(assignData))) {
+    const fallbackAssign = await fetchJsonFromScript(assignUrl, { section });
+    if (fallbackAssign) assignData = fallbackAssign;
+  }
+
+  const attStudents = extractStudentsFromResponse(attData);
+  const assignStudents = extractStudentsFromResponse(assignData);
+  const lastDay = (attData && attData.lastDay !== undefined) ? Number(attData.lastDay) : null;
+
+  const prevStudents = getRoster(classKey, section);
+  let finalStudents = null;
+  if (attStudents && assignStudents) {
+    // If Assignment sheet changed relative to previous while Attendance didn't, prefer Assignment; otherwise prefer Attendance
+    if (rostersEqual(attStudents, prevStudents) && !rostersEqual(assignStudents, prevStudents)) {
+      finalStudents = assignStudents;
+    } else {
+      finalStudents = attStudents;
+    }
+  } else {
+    finalStudents = attStudents || assignStudents;
+  }
+
+  let assignments = {};
+  if (!finalStudents && hasAssign) {
+    const probed = await probeStudentsFromAssignmentScript(assignUrl, section);
+    if (probed && probed.students.length > 0) {
+      finalStudents = probed.students;
+      assignments = probed.assignments;
+    }
+  }
+
+  if (!finalStudents || finalStudents.length === 0) {
+    if (isHtmlResponse(attData) || isHtmlResponse(assignData)) {
+      return {
+        statusCode: 502,
+        body: {
+          ok: false,
+          needsScriptPermission: true,
+          error: 'Google Apps Script returned a login/HTML page instead of JSON. Ensure your Web App is deployed with access set to "Anyone" and the URL ends in /exec.'
+        }
+      };
+    }
+    return {
+      statusCode: 422,
+      body: {
+        ok: false,
+        needsScriptUpdate: true,
+        error: 'Connected to Google Sheet, but the Apps Script did not return student names. Update your Google Sheet Apps Script so doGet returns the student list.'
+      }
+    };
+  }
+
+  // If we got students from getRoster and haven't pulled marks yet, pull all marks & notes from Assignment sheet
+  if (Object.keys(assignments).length === 0 && hasAssign) {
+    assignments = await fetchAllAssignmentMarks(assignUrl, section, finalStudents.length);
+  }
+
+  const cleanStudents = replaceSectionFromSheet(classKey, section, {
+    students: finalStudents,
+    lastDay,
+    assignments
+  });
+
+  return {
+    statusCode: 200,
+    body: {
+      ok: true,
+      source: 'sheet',
+      students: cleanStudents,
+      lastDay: lastDay ?? 0,
+      assignments,
+      counts: getAllRosterCounts(),
+      syncedAt: new Date().toISOString()
+    }
+  };
 }
 
 async function handleGetRoster(classKey, section, preferredMode) {
@@ -197,7 +315,6 @@ async function handleGetRoster(classKey, section, preferredMode) {
   const assignUrl = getScriptUrl(classKey, section, 'assignment');
   const hasRealSheet = isValidUrl(attUrl) || isValidUrl(assignUrl);
 
-  // Order sheet lookups based on preferredMode
   const candidates = preferredMode === 'assignment'
     ? [
         { mode: 'assignment', url: assignUrl },
@@ -216,32 +333,25 @@ async function handleGetRoster(classKey, section, preferredMode) {
     });
     const sheetStudents = extractStudentsFromResponse(sheetData);
     if (sheetStudents) {
-      const reconciled = reconcileSheetRoster(classKey, section, sheetStudents, 'sheet');
-      if (reconciled.changes.length > 0) {
-        await syncChangesToSheets(classKey, section, reconciled.changes, cand.mode);
-      }
+      const cleanStudents = replaceSectionFromSheet(classKey, section, {
+        students: sheetStudents,
+        lastDay: sheetData?.lastDay !== undefined ? Number(sheetData.lastDay) : null
+      });
       return {
         ok: true,
         source: 'sheet',
-        sheetMode: cand.mode,
         sheetSyncSupported: true,
-        needsScriptUpdate: false,
-        students: reconciled.students,
-        changes: reconciled.changes,
+        students: cleanStudents,
         counts: getAllRosterCounts()
       };
     }
   }
 
-  // Fallback to persistent local roster store (when no sheet URL or sheet is still on v3 Apps Script)
-  const localStudents = getRoster(classKey, section);
   return {
     ok: true,
-    source: hasRealSheet ? 'local_v3_fallback' : 'local',
+    source: hasRealSheet ? 'local_fallback' : 'local',
     sheetSyncSupported: false,
-    needsScriptUpdate: hasRealSheet,
-    students: localStudents,
-    changes: [],
+    students: getRoster(classKey, section),
     counts: getAllRosterCounts()
   };
 }
@@ -274,7 +384,6 @@ function handleMockFallback(classKey, section, mode, method, query, body) {
       };
     }
   } else {
-    // assignments
     if (method === 'GET') {
       const roll = Number(query.roll || 1);
       const studentData = getSimulatedAssignmentRecord(classKey, section, roll);
@@ -349,7 +458,7 @@ export const handler = async (event) => {
     const mode = query.mode || body.mode || 'attendance';
     const action = query.action || body.action || '';
 
-    // ===== ROSTER & SYNC ENDPOINTS =====
+    // ===== ROSTER COUNTS =====
     if (event.httpMethod === 'GET' && action === 'getRosterCounts') {
       return {
         statusCode: 200,
@@ -358,6 +467,7 @@ export const handler = async (event) => {
       };
     }
 
+    // ===== GET ROSTER =====
     if (event.httpMethod === 'GET' && action === 'getRoster') {
       const result = await handleGetRoster(classKey, section, mode);
       return {
@@ -367,155 +477,33 @@ export const handler = async (event) => {
       };
     }
 
-    if (event.httpMethod === 'POST' && action === 'updateStudent') {
-      const result = updateStudentInStore(classKey, section, {
-        roll: body.roll,
-        name: body.name,
-        id: body.id,
-        resetData: Boolean(body.resetData)
-      });
-
-      const sheetSynced = await pushToBothSheets(classKey, section, {
-        action: 'updateStudent',
-        roll: result.student.roll,
-        id: result.student.id,
-        name: result.student.name,
-        resetData: result.dataReset
-      });
-
-      if (result.dataReset) {
-        await pushToBothSheets(classKey, section, {
-          action: 'resetStudentData',
-          roll: result.student.roll,
-          id: result.student.id,
-          name: result.student.name
-        });
-      }
-
-      return {
-        statusCode: 200,
-        headers,
-        body: JSON.stringify({
-          ok: true,
-          student: result.student,
-          students: result.students,
-          dataReset: result.dataReset,
-          sheetSynced,
-          counts: getAllRosterCounts()
-        })
-      };
-    }
-
-    if (event.httpMethod === 'POST' && action === 'addStudent') {
-      const result = addStudentInStore(classKey, section, {
-        id: body.id,
-        name: body.name
-      });
-
-      const sheetSynced = await pushToBothSheets(classKey, section, {
-        action: 'addStudent',
-        roll: result.student.roll,
-        id: result.student.id,
-        name: result.student.name
-      });
-
-      return {
-        statusCode: 200,
-        headers,
-        body: JSON.stringify({
-          ok: true,
-          student: result.student,
-          students: result.students,
-          dataReset: true,
-          sheetSynced,
-          counts: getAllRosterCounts()
-        })
-      };
-    }
-
-    if (event.httpMethod === 'POST' && action === 'deleteStudent') {
-      const result = deleteStudentInStore(classKey, section, body.roll);
-
-      const sheetSynced = await pushToBothSheets(classKey, section, {
-        action: 'deleteStudent',
-        roll: Number(body.roll)
-      });
-
-      return {
-        statusCode: 200,
-        headers,
-        body: JSON.stringify({
-          ok: true,
-          removed: result.removed,
-          students: result.students,
-          sheetSynced,
-          counts: getAllRosterCounts()
-        })
-      };
-    }
-
-    if (event.httpMethod === 'POST' && action === 'resetStudentData') {
-      const roll = Number(body.roll);
-      resetSimulatedStudentData(classKey, section, roll);
-      const rosterList = getRoster(classKey, section);
-      const student = rosterList[roll - 1] || { id: '', name: '' };
-
-      const sheetSynced = await pushToBothSheets(classKey, section, {
-        action: 'resetStudentData',
-        roll,
-        id: student.id,
-        name: student.name
-      });
-
-      return {
-        statusCode: 200,
-        headers,
-        body: JSON.stringify({
-          ok: true,
-          roll,
-          sheetSynced
-        })
-      };
-    }
-
-    if (event.httpMethod === 'POST' && action === 'syncBulkRoster') {
-      if (!Array.isArray(body.students) || body.students.length === 0) {
+    // ===== ONE-CLICK PASSCODE-PROTECTED "SYNC AS SHEET" =====
+    if (event.httpMethod === 'POST' && action === 'syncAsSheet') {
+      const inputPasscode = String(body.passcode || '').trim();
+      const currentPasscode = String(getPasscode()).trim();
+      if (!inputPasscode || inputPasscode !== currentPasscode) {
         return {
-          statusCode: 400,
+          statusCode: 403,
           headers,
-          body: JSON.stringify({ ok: false, error: 'Provide at least one student row to sync.' })
+          body: JSON.stringify({
+            ok: false,
+            error: 'Incorrect passcode. Try again.'
+          })
         };
       }
-      const reconciled = reconcileSheetRoster(classKey, section, body.students, 'sheet_import');
-      if (reconciled.changes.length > 0) {
-        await syncChangesToSheets(classKey, section, reconciled.changes, 'bulk');
-        // Push full roster update for sheets that support it
-        await pushToBothSheets(classKey, section, {
-          action: 'syncRoster',
-          students: reconciled.students,
-          rollsToReset: reconciled.rollsToReset
-        });
-      }
 
+      const syncResult = await handleSyncAsSheet(classKey, section);
       return {
-        statusCode: 200,
+        statusCode: syncResult.statusCode,
         headers,
-        body: JSON.stringify({
-          ok: true,
-          source: 'sheet_import',
-          students: reconciled.students,
-          changes: reconciled.changes,
-          counts: getAllRosterCounts()
-        })
+        body: JSON.stringify(syncResult.body)
       };
     }
 
     // ===== STANDARD ATTENDANCE & ASSIGNMENT PROXY =====
     const targetUrl = getScriptUrl(classKey, section, mode);
 
-    // If no real Google Apps Script URL is configured yet for this class/section, use persistent simulated store
-    const isRealUrl = isValidUrl(targetUrl);
-    if (!isRealUrl) {
+    if (!isValidUrl(targetUrl)) {
       const mockResult = handleMockFallback(classKey, section, mode, event.httpMethod, query, body);
       return {
         statusCode: mockResult.statusCode,
@@ -524,7 +512,6 @@ export const handler = async (event) => {
       };
     }
 
-    // Forward to private Google Apps Script
     if (event.httpMethod === 'GET') {
       const urlObj = new URL(targetUrl);
       for (const [key, value] of Object.entries(query)) {
@@ -555,42 +542,15 @@ export const handler = async (event) => {
       // Auto-sync roster if the sheet response includes live students list
       const sheetStudents = extractStudentsFromResponse(responseData);
       if (sheetStudents) {
-        const reconciled = reconcileSheetRoster(classKey, section, sheetStudents, 'sheet');
-        if (reconciled.changes.length > 0) {
-          await syncChangesToSheets(classKey, section, reconciled.changes, mode);
-        }
-        responseData.students = reconciled.students;
-        responseData.rosterChanges = reconciled.changes;
+        const cleanStudents = replaceSectionFromSheet(classKey, section, {
+          students: sheetStudents,
+          lastDay: responseData?.lastDay !== undefined ? Number(responseData.lastDay) : null
+        });
+        responseData.students = cleanStudents;
       } else if (action === 'getStudent' && responseData && responseData.ok && (responseData.name || responseData.id)) {
-        // If a v4 assignment script returned updated name/id for this single roll, reconcile it!
         const roll = Number(query.roll || responseData.roll);
-        const currentList = getRoster(classKey, section);
-        if (roll >= 1 && roll <= currentList.length) {
-          const prev = currentList[roll - 1];
-          const incomingName = String(responseData.name || prev.name).trim();
-          const incomingId = String(responseData.id || prev.id).trim();
-          const idChanged = prev.id.trim().toUpperCase() !== incomingId.toUpperCase();
-          const nameChanged = prev.name.trim().toUpperCase() !== incomingName.toUpperCase();
-          if (idChanged || nameChanged) {
-            const shouldReset = idChanged && nameChanged;
-            updateStudentInStore(classKey, section, {
-              roll,
-              id: incomingId,
-              name: incomingName,
-              resetData: shouldReset
-            });
-            if (shouldReset) {
-              await pushToBothSheets(classKey, section, {
-                action: 'resetStudentData',
-                roll,
-                id: incomingId,
-                name: incomingName
-              });
-              responseData.marks = Array(8).fill('');
-              responseData.notes = Array(8).fill('');
-              responseData.dataReset = true;
-            }
-          }
+        if (roll >= 1) {
+          updateSingleStudentIdentity(classKey, section, roll, responseData.id, responseData.name);
         }
       }
 
@@ -600,7 +560,6 @@ export const handler = async (event) => {
         body: JSON.stringify(responseData)
       };
     } else if (event.httpMethod === 'POST') {
-      // Clean body to forward to Google Apps Script
       const payload = { ...body };
       delete payload.classKey;
       if (section) {
