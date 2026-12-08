@@ -720,9 +720,8 @@ async function confirmSyncAsSheet() {
       });
       renderHomeSyncSummary();
 
-      const marksCount = data.assignments ? Object.keys(data.assignments).length : 0;
       const dayText = data.lastDay !== undefined ? `Day ${data.lastDay}` : "Attendance";
-      toast(`✓ Synced ${roster.length} students, ${dayText} & ${marksCount} mark records from sheet`);
+      toast(`✓ Synced ${roster.length} students & ${dayText} from sheet`);
       return;
     }
 
@@ -1281,18 +1280,33 @@ const CFG = {
 
 function getSheetForMode(mode, section) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const sec = String(section || '').trim();
+  const sheets = ss.getSheets();
+  const sec = String(section || '').trim().toLowerCase();
   const isAssign = String(mode || '').toLowerCase() === 'assignment';
-  const names = isAssign
-    ? ['Assignments_' + sec, 'Assignment_' + sec, 'Assignments', sec]
-    : ['Attendance_' + sec, 'Attendance', sec];
-  for (let i = 0; i < names.length; i++) {
-    if (names[i]) {
-      const sh = ss.getSheetByName(names[i]);
-      if (sh) return sh;
+  const modeWords = isAssign ? ['assignment', 'assignments'] : ['attendance', 'attendence'];
+
+  if (sec && sec !== 'main') {
+    for (let i = 0; i < sheets.length; i++) {
+      const name = sheets[i].getName().toLowerCase();
+      if (modeWords.some(w => name.indexOf(w) !== -1) && name.indexOf(sec) !== -1) {
+        return sheets[i];
+      }
     }
   }
-  return ss.getSheets()[0];
+  for (let i = 0; i < sheets.length; i++) {
+    const name = sheets[i].getName().toLowerCase();
+    if (modeWords.some(w => name.indexOf(w) !== -1)) {
+      return sheets[i];
+    }
+  }
+  if (sec && sec !== 'main') {
+    for (let i = 0; i < sheets.length; i++) {
+      if (sheets[i].getName().toLowerCase().indexOf(sec) !== -1) {
+        return sheets[i];
+      }
+    }
+  }
+  return sheets[0];
 }
 
 function readRoster(sheet) {
@@ -1308,6 +1322,21 @@ function readRoster(sheet) {
     students.push({ roll: students.length + 1, id, name });
   }
   return students;
+}
+
+function readAllAssignments(sheet, studentCount) {
+  const assignments = {};
+  if (studentCount <= 0) return assignments;
+  const range = sheet.getRange(CFG.firstStudentRow, CFG.firstAssignmentCol, studentCount, CFG.totalAssignments);
+  const vals = range.getValues();
+  const notes = range.getNotes();
+  for (let i = 0; i < vals.length; i++) {
+    assignments[i + 1] = {
+      marks: vals[i].map(v => v === '' ? '' : String(v)),
+      notes: notes[i].map(n => n || '')
+    };
+  }
+  return assignments;
 }
 
 function getLastDay(sheet) {
@@ -1346,7 +1375,12 @@ function doGet(e) {
   const modeSheet = p.mode === 'assignment' ? getSheetForMode('assignment', p.section) : attSheet;
   const students = readRoster(modeSheet);
   const lastDay = getLastDay(attSheet);
-  return jsonOut({ ok: true, status: 'success', lastDay, students });
+  const out = { ok: true, status: 'success', lastDay, students };
+  if (p.includeMarks === '1') {
+    const assignSheet = getSheetForMode('assignment', p.section);
+    out.assignments = readAllAssignments(assignSheet, students.length);
+  }
+  return jsonOut(out);
 }
 
 function doPost(e) {
@@ -1386,13 +1420,18 @@ const CFG = { firstStudentRow: 2, rollCol: 1, symbolCol: 2, nameCol: 3, sectionC
 
 function getTargetSheet(section) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  if (section) {
-    const prefixed = ss.getSheetByName('Attendance_' + section);
-    if (prefixed) return prefixed;
-    const byName = ss.getSheetByName(section);
-    if (byName) return byName;
+  const sheets = ss.getSheets();
+  const sec = String(section || '').trim().toLowerCase();
+  if (sec && sec !== 'main') {
+    for (let i = 0; i < sheets.length; i++) {
+      const n = sheets[i].getName().toLowerCase();
+      if ((n.indexOf('attendance') !== -1 || n.indexOf('attendence') !== -1) && n.indexOf(sec) !== -1) return sheets[i];
+    }
+    for (let i = 0; i < sheets.length; i++) {
+      if (sheets[i].getName().toLowerCase().indexOf(sec) !== -1) return sheets[i];
+    }
   }
-  return ss.getSheets()[0];
+  return sheets[0];
 }
 
 function readRoster(sheet) {
@@ -1461,13 +1500,18 @@ const CFG = { firstStudentRow: 2, rollCol: 1, symbolCol: 2, nameCol: 3, firstAss
 
 function getTargetSheet(section) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  if (section) {
-    const prefixed = ss.getSheetByName('Assignments_' + section);
-    if (prefixed) return prefixed;
-    const byName = ss.getSheetByName(section);
-    if (byName) return byName;
+  const sheets = ss.getSheets();
+  const sec = String(section || '').trim().toLowerCase();
+  if (sec && sec !== 'main') {
+    for (let i = 0; i < sheets.length; i++) {
+      const n = sheets[i].getName().toLowerCase();
+      if (n.indexOf('assignment') !== -1 && n.indexOf(sec) !== -1) return sheets[i];
+    }
+    for (let i = 0; i < sheets.length; i++) {
+      if (sheets[i].getName().toLowerCase().indexOf(sec) !== -1) return sheets[i];
+    }
   }
-  return ss.getSheets()[0];
+  return sheets[0];
 }
 
 function readRoster(sheet) {

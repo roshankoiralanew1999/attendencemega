@@ -177,33 +177,6 @@ async function probeStudentsFromAssignmentScript(assignUrl, section) {
   return { students, assignments };
 }
 
-async function fetchAllAssignmentMarks(assignUrl, section, studentCount) {
-  const assignments = {};
-  if (!isValidUrl(assignUrl) || studentCount <= 0) return assignments;
-
-  const BATCH_SIZE = 10;
-  for (let start = 1; start <= studentCount; start += BATCH_SIZE) {
-    const rolls = [];
-    for (let r = start; r < start + BATCH_SIZE && r <= studentCount; r++) {
-      rolls.push(r);
-    }
-    const results = await Promise.all(
-      rolls.map(roll =>
-        fetchJsonFromScript(assignUrl, { action: 'getStudent', roll, section }).then(d => ({ roll, d }))
-      )
-    );
-    for (const { roll, d } of results) {
-      if (d && d.ok && Array.isArray(d.marks)) {
-        assignments[roll] = {
-          marks: d.marks,
-          notes: Array.isArray(d.notes) ? d.notes : Array(d.marks.length).fill('')
-        };
-      }
-    }
-  }
-  return assignments;
-}
-
 async function handleSyncAsSheet(classKey, section) {
   const attUrl = getScriptUrl(classKey, section, 'attendance');
   const assignUrl = getScriptUrl(classKey, section, 'assignment');
@@ -220,10 +193,10 @@ async function handleSyncAsSheet(classKey, section) {
     };
   }
 
-  // Fetch from Attendance Sheet & Assignment Sheet in parallel
+  // Fetch from Attendance Sheet & Assignment Sheet in 1 fast parallel round-trip
   const [attRosterRes, assignRosterRes] = await Promise.all([
     hasAtt ? fetchJsonFromScript(attUrl, { action: 'getRoster', mode: 'attendance', section }) : Promise.resolve(null),
-    hasAssign ? fetchJsonFromScript(assignUrl, { action: 'getRoster', mode: 'assignment', section }) : Promise.resolve(null)
+    hasAssign ? fetchJsonFromScript(assignUrl, { action: 'getRoster', mode: 'assignment', section, includeMarks: '1' }) : Promise.resolve(null)
   ]);
 
   let attData = attRosterRes;
@@ -234,7 +207,7 @@ async function handleSyncAsSheet(classKey, section) {
 
   let assignData = assignRosterRes;
   if (hasAssign && (!assignData || !extractStudentsFromResponse(assignData))) {
-    const fallbackAssign = await fetchJsonFromScript(assignUrl, { mode: 'assignment', section });
+    const fallbackAssign = await fetchJsonFromScript(assignUrl, { mode: 'assignment', section, includeMarks: '1' });
     if (fallbackAssign) assignData = fallbackAssign;
   }
 
@@ -245,7 +218,6 @@ async function handleSyncAsSheet(classKey, section) {
   const prevStudents = getRoster(classKey, section);
   let finalStudents = null;
   if (attStudents && assignStudents) {
-    // If Assignment sheet changed relative to previous while Attendance didn't, prefer Assignment; otherwise prefer Attendance
     if (rostersEqual(attStudents, prevStudents) && !rostersEqual(assignStudents, prevStudents)) {
       finalStudents = assignStudents;
     } else {
@@ -255,7 +227,10 @@ async function handleSyncAsSheet(classKey, section) {
     finalStudents = attStudents || assignStudents;
   }
 
-  let assignments = {};
+  let assignments = (assignData && assignData.assignments && typeof assignData.assignments === 'object')
+    ? assignData.assignments
+    : {};
+
   if (!finalStudents && hasAssign) {
     const probed = await probeStudentsFromAssignmentScript(assignUrl, section);
     if (probed && probed.students.length > 0) {
@@ -283,11 +258,6 @@ async function handleSyncAsSheet(classKey, section) {
         error: 'Connected to Google Sheet, but the Apps Script did not return student names. Update your Google Sheet Apps Script so doGet returns the student list.'
       }
     };
-  }
-
-  // If we got students from getRoster and haven't pulled marks yet, pull all marks & notes from Assignment sheet
-  if (Object.keys(assignments).length === 0 && hasAssign) {
-    assignments = await fetchAllAssignmentMarks(assignUrl, section, finalStudents.length);
   }
 
   const cleanStudents = replaceSectionFromSheet(classKey, section, {

@@ -1,0 +1,548 @@
+{
+  "rosters": {
+    "csit_A1": {
+      "students": [
+        {
+          "roll": 1,
+          "id": "IT-26-2-001",
+          "name": "AASHISH SAH BANIYA"
+        },
+        {
+          "roll": 2,
+          "id": "IT-26-2-003",
+          "name": "ABDHESH YADAV"
+        },
+        {
+          "roll": 3,
+          "id": "IT-26-2-004",
+          "name": "ADITYA CHAUDHARY"
+        },
+        {
+          "roll": 4,
+          "id": "IT-26-2-005",
+          "name": "ANJAN BHUJEL"
+        },
+        {
+          "roll": 5,
+          "id": "IT-26-2-006",
+          "name": "ANKIT SHAHI"
+        },
+        {
+          "roll": 6,
+          "id": "IT-26-2-007",
+          "name": "ASHOK PARIYAR"
+        },
+        {
+          "roll": 7,
+          "id": "IT-26-2-009",
+          "name": "BHUPENDRA SAHAKA"
+        },
+        {
+          "roll": 8,
+          "id": "IT-26-2-011",
+          "name": "BISHESH SHARMA"
+        },
+        {
+          "roll": 9,
+          "id": "IT-26-2-013",
+          "name": "CHANDAN SAH"
+        },
+        {
+          "roll": 10,
+          "id": "IT-26-2-015",
+          "name": "DEEPTI BHUSAL"
+        },
+        {
+          "roll": 11,
+          "id": "IT-26-2-017",
+          "name": "DIPAK KUMAR SAH"
+        },
+        {
+          "roll": 12,
+          "id": "IT-26-2-019",
+          "name": "DIPESH KC"
+        },
+        {
+          "roll": 13,
+          "id": "IT-26-2-021",
+          "name": "GAUTAM THAPA"
+        },
+        {
+          "roll": 14,
+          "id": "IT-26-2-023",
+          "name": "HIMANSHU MALLA"
+        },
+        {
+          "roll": 15,
+          "id": "IT-26-2-024",
+          "name": "IMCI LIMBU"
+        },
+        {
+          "roll": 16,
+          "id": "IT-26-2-025",
+          "name": "ISHAN DHUNGANA"
+        },
+        {
+          "roll": 17,
+          "id": "IT-26-2-029",
+          "name": "KHUSHI PAUDEL KHA"
+        },
+        {
+          "roll": 18,
+          "id": "IT-26-2-031",
+          "name": "KISMAT POUDEL"
+        },
+        {
+          "roll": 19,
+          "id": "IT-26-2-033",
+          "name": "KRITIK BHATTARAI"
+        },
+        {
+          "roll": 20,
+          "id": "IT-26-2-035",
+          "name": "NAVARAJ DHUNGEL"
+        },
+        {
+          "roll": 21,
+          "id": "IT-26-2-037",
+          "name": "NISCHAL RAI"
+        },
+        {
+          "roll": 22,
+          "id": "IT-26-2-038",
+          "name": "NISHAN KC"
+        },
+        {
+          "roll": 23,
+          "id": "IT-26-2-039",
+          "name": "NITESH SINGH"
+        },
+        {
+          "roll": 24,
+          "id": "IT-26-2-040",
+          "name": "PARTIK NEUPANE"
+        },
+        {
+          "roll": 25,
+          "id": "IT-26-2-041",
+          "name": "PRABESH BHATT"
+        },
+        {
+          "roll": 26,
+          "id": "IT-26-2-045",
+          "name": "PRERNA TAMANG"
+        },
+        {
+          "roll": 27,
+          "id": "IT-26-2-047",
+          "name": "RACHITA SHRESTHA"
+        },
+        {
+          "roll": 28,
+          "id": "IT-26-2-049",
+          "name": "RAHUL PRASAD SAH"
+        },
+        {
+          "roll": 29,
+          "id": "IT-26-2-051",
+          "name": "ROHIT JOGI THARU"
+        },
+        {
+          "roll": 30,
+          "id": "IT-26-2-053",
+          "name": "ROSHAN SHRESTHA"
+        },
+        {
+          "roll": 31,
+          "id": "IT-26-2-055",
+          "name": "SABITA ACHARYA"
+        },
+        {
+          "roll": 32,
+          "id": "IT-26-2-057",
+          "name": "SAMRAT BARUWAL"
+        },
+        {
+          "roll": 33,
+          "id": "IT-26-2-059",
+          "name": "SANISHA DHENGA"
+        },
+        {
+          "roll": 34,
+          "id": "IT-26-2-061",
+          "name": "SHISHIR KC"
+        },
+        {
+          "roll": 35,
+          "id": "IT-26-2-063",
+          "name": "SIMRAN MUDBHARI"
+        },
+        {
+          "roll": 36,
+          "id": "IT-26-2-065",
+          "name": "SUBHEK PANTA"
+        },
+        {
+          "roll": 37,
+          "id": "IT-26-2-067",
+          "name": "URISH MANANDHAR"
+        }
+      ],
+      "lastSyncedAt": "2026-12-08T12:36:25.079Z",
+      "source": "sheet"
+    },
+    "csit_A2": {
+      "students": [
+        {
+          "roll": 1,
+          "id": "IT-26-2-001",
+          "name": "AASHISH SAH BANIYA"
+        },
+        {
+          "roll": 2,
+          "id": "IT-26-2-003",
+          "name": "ABDHESH YADAV"
+        },
+        {
+          "roll": 3,
+          "id": "IT-26-2-004",
+          "name": "ADITYA CHAUDHARY"
+        },
+        {
+          "roll": 4,
+          "id": "IT-26-2-005",
+          "name": "ANJAN BHUJEL"
+        },
+        {
+          "roll": 5,
+          "id": "IT-26-2-006",
+          "name": "ANKIT SHAHI"
+        },
+        {
+          "roll": 6,
+          "id": "IT-26-2-007",
+          "name": "ASHOK PARIYAR"
+        },
+        {
+          "roll": 7,
+          "id": "IT-26-2-009",
+          "name": "BHUPENDRA SAHAKA"
+        },
+        {
+          "roll": 8,
+          "id": "IT-26-2-011",
+          "name": "BISHESH SHARMA"
+        },
+        {
+          "roll": 9,
+          "id": "IT-26-2-013",
+          "name": "CHANDAN SAH"
+        },
+        {
+          "roll": 10,
+          "id": "IT-26-2-015",
+          "name": "DEEPTI BHUSAL"
+        },
+        {
+          "roll": 11,
+          "id": "IT-26-2-017",
+          "name": "DIPAK KUMAR SAH"
+        },
+        {
+          "roll": 12,
+          "id": "IT-26-2-019",
+          "name": "DIPESH KC"
+        },
+        {
+          "roll": 13,
+          "id": "IT-26-2-021",
+          "name": "GAUTAM THAPA"
+        },
+        {
+          "roll": 14,
+          "id": "IT-26-2-023",
+          "name": "HIMANSHU MALLA"
+        },
+        {
+          "roll": 15,
+          "id": "IT-26-2-024",
+          "name": "IMCI LIMBU"
+        },
+        {
+          "roll": 16,
+          "id": "IT-26-2-025",
+          "name": "ISHAN DHUNGANA"
+        },
+        {
+          "roll": 17,
+          "id": "IT-26-2-029",
+          "name": "KHUSHI PAUDEL KHA"
+        },
+        {
+          "roll": 18,
+          "id": "IT-26-2-031",
+          "name": "KISMAT POUDEL"
+        },
+        {
+          "roll": 19,
+          "id": "IT-26-2-033",
+          "name": "KRITIK BHATTARAI"
+        },
+        {
+          "roll": 20,
+          "id": "IT-26-2-035",
+          "name": "NAVARAJ DHUNGEL"
+        },
+        {
+          "roll": 21,
+          "id": "IT-26-2-037",
+          "name": "NISCHAL RAI"
+        },
+        {
+          "roll": 22,
+          "id": "IT-26-2-038",
+          "name": "NISHAN KC"
+        },
+        {
+          "roll": 23,
+          "id": "IT-26-2-039",
+          "name": "NITESH SINGH"
+        },
+        {
+          "roll": 24,
+          "id": "IT-26-2-040",
+          "name": "PARTIK NEUPANE"
+        },
+        {
+          "roll": 25,
+          "id": "IT-26-2-041",
+          "name": "PRABESH BHATT"
+        },
+        {
+          "roll": 26,
+          "id": "IT-26-2-045",
+          "name": "PRERNA TAMANG"
+        },
+        {
+          "roll": 27,
+          "id": "IT-26-2-047",
+          "name": "RACHITA SHRESTHA"
+        },
+        {
+          "roll": 28,
+          "id": "IT-26-2-049",
+          "name": "RAHUL PRASAD SAH"
+        },
+        {
+          "roll": 29,
+          "id": "IT-26-2-051",
+          "name": "ROHIT JOGI THARU"
+        },
+        {
+          "roll": 30,
+          "id": "IT-26-2-053",
+          "name": "ROSHAN SHRESTHA"
+        },
+        {
+          "roll": 31,
+          "id": "IT-26-2-055",
+          "name": "SABITA ACHARYA"
+        },
+        {
+          "roll": 32,
+          "id": "IT-26-2-057",
+          "name": "SAMRAT BARUWAL"
+        },
+        {
+          "roll": 33,
+          "id": "IT-26-2-059",
+          "name": "SANISHA DHENGA"
+        },
+        {
+          "roll": 34,
+          "id": "IT-26-2-061",
+          "name": "SHISHIR KC"
+        },
+        {
+          "roll": 35,
+          "id": "IT-26-2-063",
+          "name": "SIMRAN MUDBHARI"
+        },
+        {
+          "roll": 36,
+          "id": "IT-26-2-065",
+          "name": "SUBHEK PANTA"
+        },
+        {
+          "roll": 37,
+          "id": "IT-26-2-067",
+          "name": "URISH MANANDHAR"
+        }
+      ],
+      "lastSyncedAt": "2026-12-08T12:36:28.032Z",
+      "source": "sheet"
+    },
+    "bca_Main": {
+      "students": [
+        {
+          "roll": 1,
+          "id": "BCA-25-001",
+          "name": "AADITYA SHARMA"
+        },
+        {
+          "roll": 2,
+          "id": "BCA-25-002",
+          "name": "AAYUSH POUDYAL"
+        },
+        {
+          "roll": 3,
+          "id": "BCA-25-003",
+          "name": "ABHISHEK KARKI"
+        },
+        {
+          "roll": 4,
+          "id": "BCA-25-004",
+          "name": "ALOK CHAUDHARY"
+        },
+        {
+          "roll": 5,
+          "id": "BCA-25-005",
+          "name": "ANUP SUBEDI"
+        },
+        {
+          "roll": 6,
+          "id": "BCA-25-006",
+          "name": "AYUSHMAN JOSHI"
+        },
+        {
+          "roll": 7,
+          "id": "BCA-25-007",
+          "name": "BIBEK ADHIKARI"
+        },
+        {
+          "roll": 8,
+          "id": "BCA-25-008",
+          "name": "BIKASH REGMI"
+        },
+        {
+          "roll": 9,
+          "id": "BCA-25-009",
+          "name": "DEEPAK BASNET"
+        },
+        {
+          "roll": 10,
+          "id": "BCA-25-010",
+          "name": "DIPEN SHRESTHA"
+        },
+        {
+          "roll": 11,
+          "id": "BCA-25-011",
+          "name": "GAURAV THAPA"
+        },
+        {
+          "roll": 12,
+          "id": "BCA-25-012",
+          "name": "HEMANT BOHARA"
+        },
+        {
+          "roll": 13,
+          "id": "BCA-25-013",
+          "name": "KRISHNA PRASAD SAH"
+        },
+        {
+          "roll": 14,
+          "id": "BCA-25-014",
+          "name": "MADHAV ACHARYA"
+        },
+        {
+          "roll": 15,
+          "id": "BCA-25-015",
+          "name": "MANISH TAMANG"
+        },
+        {
+          "roll": 16,
+          "id": "BCA-25-016",
+          "name": "NIMESH PANDEY"
+        },
+        {
+          "roll": 17,
+          "id": "BCA-25-017",
+          "name": "PRAKASH MAHARJAN"
+        },
+        {
+          "roll": 18,
+          "id": "BCA-25-018",
+          "name": "PRASHANT SILWAL"
+        },
+        {
+          "roll": 19,
+          "id": "BCA-25-019",
+          "name": "RABIN GYAWALI"
+        },
+        {
+          "roll": 20,
+          "id": "BCA-25-020",
+          "name": "RAHUL YADAV"
+        },
+        {
+          "roll": 21,
+          "id": "BCA-25-021",
+          "name": "ROHAN TIMILSINA"
+        },
+        {
+          "roll": 22,
+          "id": "BCA-25-022",
+          "name": "SANDESH KHATRI"
+        },
+        {
+          "roll": 23,
+          "id": "BCA-25-023",
+          "name": "SAROJ BHANDARI"
+        },
+        {
+          "roll": 24,
+          "id": "BCA-25-024",
+          "name": "SAURABH DEVKOTA"
+        },
+        {
+          "roll": 25,
+          "id": "BCA-25-025",
+          "name": "SHREEYA BHATTARAI"
+        },
+        {
+          "roll": 26,
+          "id": "BCA-25-026",
+          "name": "SULAV TIWARI"
+        },
+        {
+          "roll": 27,
+          "id": "BCA-25-027",
+          "name": "SUSMITA DAHAL"
+        },
+        {
+          "roll": 28,
+          "id": "BCA-25-028",
+          "name": "YUBRAJ BASNET"
+        }
+      ],
+      "lastSyncedAt": null,
+      "source": "default"
+    }
+  },
+  "simulatedData": {
+    "attendance": {
+      "csit_A1": {
+        "lastDay": 0,
+        "records": []
+      },
+      "csit_A2": {
+        "lastDay": 0,
+        "records": []
+      }
+    },
+    "assignments": {
+      "csit_A1": {},
+      "csit_A2": {}
+    }
+  }
+}
