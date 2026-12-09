@@ -1356,9 +1356,8 @@ async function saveRecord(nextAction) {
 }
 
 // ================= GOOGLE APPS SCRIPT v4 TEMPLATES =================
-const APPS_SCRIPT_COMBINED_V4 = `// Class Register — Combined Attendance + Assignment API v4 (1 Sheet File)
-// Works for both CSIT (4 tabs: Attendence_A1, Attendence_A2, Assignments_A1, Assignments_A2)
-// and BCA (2 tabs: Attendance + Assignments)
+const APPS_SCRIPT_COMBINED_V4 = `// Class Register — Combined Attendance + Assignment API v4
+// Works for all sheets: CSIT A1, CSIT A2, BCA (Attendance + Assignments), and BBS (Attendance)
 const CFG = {
   firstStudentRow: 2,
   rollCol: 1,
@@ -1415,16 +1414,25 @@ function getFirstDataCol(sheet, fallbackCol) {
   return fallbackCol;
 }
 
+function isNonStudentRow(rollCell, id, name) {
+  const r = String(rollCell || '').trim().toLowerCase();
+  const n = String(name || '').trim().toLowerCase();
+  if (!id && !name) return true;
+  if (r.indexOf('total') !== -1 || r.indexOf('date') !== -1 || r.indexOf('note') !== -1 || r.indexOf('log') !== -1) return true;
+  if (n === 'total' || n.indexOf('date / note') !== -1) return true;
+  return false;
+}
+
 function readRoster(sheet) {
   const lastRow = sheet.getLastRow();
   if (lastRow < CFG.firstStudentRow) return [];
   const rows = sheet.getRange(CFG.firstStudentRow, 1, lastRow - CFG.firstStudentRow + 1, 3).getValues();
   const students = [];
   for (let i = 0; i < rows.length; i++) {
-    const rollCell = String(rows[i][CFG.rollCol - 1] || '').trim().toLowerCase();
+    const rollCell = rows[i][CFG.rollCol - 1];
     const id = String(rows[i][CFG.symbolCol - 1] || '').trim();
     const name = String(rows[i][CFG.nameCol - 1] || '').trim();
-    if (rollCell.indexOf('total') !== -1 || name.toLowerCase() === 'total' || (!id && !name)) continue;
+    if (isNonStudentRow(rollCell, id, name)) continue;
     students.push({ roll: students.length + 1, id, name });
   }
   return students;
@@ -1463,6 +1471,20 @@ function getLastDay(sheet) {
     if (hasData && dayNum > maxDay) maxDay = dayNum;
   }
   return maxDay;
+}
+
+function writeNoteLogRowIfPresent(sheet, col, comment) {
+  if (!comment) return;
+  const lastRow = sheet.getLastRow();
+  if (lastRow < CFG.firstStudentRow) return;
+  const colA = sheet.getRange(1, 1, lastRow, 1).getValues();
+  for (let r = 0; r < colA.length; r++) {
+    const txt = String(colA[r][0] || '').trim().toLowerCase();
+    if (txt.indexOf('note log') !== -1 || txt.indexOf('date / note') !== -1) {
+      sheet.getRange(r + 1, col).setValue(comment);
+      return;
+    }
+  }
 }
 
 function doGet(e) {
@@ -1518,7 +1540,10 @@ function doPost(e) {
   for (let i = 0; i < att.length; i++) {
     sheet.getRange(CFG.firstStudentRow + i, col).setValue(att[i]);
   }
-  if (body.comment) headerCell.setNote(body.comment);
+  if (body.comment) {
+    headerCell.setNote(body.comment);
+    writeNoteLogRowIfPresent(sheet, col, body.comment);
+  }
   return jsonOut({ ok: true, status: 'success', savedDay: body.targetDay });
 }
 
@@ -1560,7 +1585,7 @@ function readRoster(sheet) {
     const rollCell = String(rows[i][CFG.rollCol - 1] || '').trim().toLowerCase();
     const id = String(rows[i][CFG.symbolCol - 1] || '').trim();
     const name = String(rows[i][CFG.nameCol - 1] || '').trim();
-    if (rollCell.indexOf('total') !== -1 || name.toLowerCase() === 'total' || (!id && !name)) continue;
+    if (rollCell.indexOf('total') !== -1 || rollCell.indexOf('date') !== -1 || rollCell.indexOf('note') !== -1 || rollCell.indexOf('log') !== -1 || name.toLowerCase() === 'total' || (!id && !name)) continue;
     students.push({ roll: students.length + 1, id, name });
   }
   return students;
@@ -1648,7 +1673,7 @@ function readRoster(sheet) {
     const rollCell = String(rows[i][CFG.rollCol - 1] || '').trim().toLowerCase();
     const id = String(rows[i][CFG.symbolCol - 1] || '').trim();
     const name = String(rows[i][CFG.nameCol - 1] || '').trim();
-    if (rollCell.indexOf('total') !== -1 || name.toLowerCase() === 'total' || (!id && !name)) continue;
+    if (rollCell.indexOf('total') !== -1 || rollCell.indexOf('date') !== -1 || rollCell.indexOf('note') !== -1 || rollCell.indexOf('log') !== -1 || name.toLowerCase() === 'total' || (!id && !name)) continue;
     students.push({ roll: students.length + 1, id, name });
   }
   return students;
