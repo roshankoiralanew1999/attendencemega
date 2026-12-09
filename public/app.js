@@ -669,6 +669,24 @@ async function chooseSection(secKey) {
   await syncRosterBackground();
 }
 
+function isA1RosterLeakForA2(students) {
+  if (currentClassKey !== "csit" || currentSection !== "A2" || !Array.isArray(students)) return false;
+  const a1 = getSectionRosterRef("csit", "A1");
+  const curA2 = getSectionRosterRef("csit", "A2");
+  if (!Array.isArray(a1) || a1.length === 0 || students.length !== a1.length) return false;
+  const matchesA1 = students.every((s, idx) =>
+    String(s.id || "").trim().toUpperCase() === String(a1[idx].id || "").trim().toUpperCase() &&
+    String(s.name || "").trim().toUpperCase() === String(a1[idx].name || "").trim().toUpperCase()
+  );
+  if (!matchesA1) return false;
+  if (!Array.isArray(curA2) || curA2.length === 0) return true;
+  const curMatchesA1 = curA2.length === a1.length && curA2.every((s, idx) =>
+    String(s.id || "").trim().toUpperCase() === String(a1[idx].id || "").trim().toUpperCase() &&
+    String(s.name || "").trim().toUpperCase() === String(a1[idx].name || "").trim().toUpperCase()
+  );
+  return !curMatchesA1;
+}
+
 async function syncRosterBackground() {
   if (!sessionToken || !currentClassKey) return;
   try {
@@ -685,7 +703,9 @@ async function syncRosterBackground() {
     if (!res.ok) return;
     const data = await res.json();
     if (data && data.ok && data.sheetSyncSupported && Array.isArray(data.students) && data.students.length > 0) {
-      setSectionRosterRef(currentClassKey, currentSection, data.students, true);
+      if (!isA1RosterLeakForA2(data.students)) {
+        setSectionRosterRef(currentClassKey, currentSection, data.students, true);
+      }
     }
   } catch {
     // Non-critical background refresh
@@ -752,13 +772,22 @@ async function confirmSyncAsSheet() {
         rosterCounts = { ...rosterCounts, ...data.counts };
       }
       setSectionRosterRef(currentClassKey, currentSection, data.students, true);
-      saveSectionSyncCache(currentClassKey, currentSection, {
+      const cachePatch = {
         students: roster,
-        lastDay: data.lastDay !== undefined ? Number(data.lastDay) : 0,
         assignments: data.assignments || {},
         syncedAt: data.syncedAt || new Date().toISOString()
-      });
+      };
+      if (data.lastDay !== undefined && data.lastDay !== null) {
+        cachePatch.lastDay = Number(data.lastDay);
+      }
+      saveSectionSyncCache(currentClassKey, currentSection, cachePatch);
       renderHomeSyncSummary();
+
+      if (data.attTabMismatch && data.warning) {
+        toast(`✓ Synced ${roster.length} A2 students — update sheet script for Attendance`);
+        openScriptHelpModal(data.warning);
+        return;
+      }
 
       const dayText = data.lastDay !== undefined ? `Day ${data.lastDay}` : "Attendance";
       toast(`✓ Synced ${roster.length} students & ${dayText} from sheet`);
@@ -856,9 +885,11 @@ async function syncAttendanceDay() {
     }
 
     const data = await res.json();
-    // Only overwrite roster if sheet returned real students (not simulated default fallback)
+    // Only overwrite roster if sheet returned real students (and never overwrite A2 with leaked A1 roster)
     if (data && !data.isSimulated && Array.isArray(data.students) && data.students.length > 0) {
-      setSectionRosterRef(currentClassKey, currentSection, data.students, true);
+      if (!isA1RosterLeakForA2(data.students)) {
+        setSectionRosterRef(currentClassKey, currentSection, data.students, true);
+      }
     }
     busy(false);
 
@@ -872,6 +903,9 @@ async function syncAttendanceDay() {
     document.getElementById("lastDayNumber").innerText = lastCol > 0 ? lastCol : "--";
     document.getElementById("btnNextDay").innerText = "Start day " + nextCol;
     go("scr-day");
+    if (data && data.sheetTabMismatch && data.warning) {
+      openScriptHelpModal(data.warning);
+    }
   } catch (err) {
     busy(false);
     const cached = getSectionSyncCache(currentClassKey, currentSection);
@@ -976,8 +1010,17 @@ async function submitAttendance() {
       return;
     }
 
-    await res.json();
+    const data = await res.json();
     busy(false);
+
+    if (!res.ok || !data || data.ok === false) {
+      if (data && data.needsScriptUpdate) {
+        openScriptHelpModal(data.error);
+      } else {
+        toast((data && data.error) ? data.error : "Upload failed. Check the sheet and retry.");
+      }
+      return;
+    }
 
     const cached = getSectionSyncCache(currentClassKey, currentSection);
     const prevLastDay = cached && cached.lastDay ? Number(cached.lastDay) : 0;

@@ -231,10 +231,30 @@ async function handleSyncAsSheet(classKey, section) {
 
   const prevStudents = getRoster(classKey, section);
   let finalStudents = null;
+  let attTabMismatch = false;
   if (attStudents && assignStudents) {
     const isCsitA2 = String(classKey).toLowerCase().includes('csit') && String(section).toUpperCase() === 'A2';
-    const a1Students = isCsitA2 ? getRoster(classKey, 'A1') : null;
-    if (a1Students && rostersEqual(attStudents, a1Students) && !rostersEqual(assignStudents, a1Students)) {
+    let isAttReturningA1 = false;
+    if (isCsitA2 && !rostersEqual(attStudents, assignStudents)) {
+      const a1AttUrl = getScriptUrl(classKey, 'A1', 'attendance');
+      if (a1AttUrl && a1AttUrl === attUrl) {
+        const a1Data = await fetchJsonFromScript(a1AttUrl, { action: 'getRoster', mode: 'attendance', section: 'A1' });
+        const a1AttStudents = extractStudentsFromResponse(a1Data);
+        if (a1AttStudents && rostersEqual(attStudents, a1AttStudents)) {
+          isAttReturningA1 = true;
+          attTabMismatch = true;
+        }
+      }
+      if (!isAttReturningA1) {
+        const a1Students = getRoster(classKey, 'A1');
+        if (rostersEqual(attStudents, a1Students) && !rostersEqual(assignStudents, a1Students)) {
+          isAttReturningA1 = true;
+          attTabMismatch = true;
+        }
+      }
+    }
+
+    if (isAttReturningA1) {
       finalStudents = assignStudents;
     } else if (rostersEqual(attStudents, prevStudents) && !rostersEqual(assignStudents, prevStudents)) {
       finalStudents = assignStudents;
@@ -290,8 +310,12 @@ async function handleSyncAsSheet(classKey, section) {
       ok: true,
       source: 'sheet',
       students: cleanStudents,
-      lastDay: lastDay ?? 0,
+      lastDay: attTabMismatch ? undefined : (lastDay ?? 0),
       assignments,
+      attTabMismatch,
+      warning: attTabMismatch
+        ? 'Section A2 students synced from Assignments_A2, but your CSIT Google Sheet Apps Script is still returning Attendence_A1 for Section A2 attendance. Update the script in your CSIT Google Sheet (Extensions → Apps Script) and Deploy → Manage deployments → Edit → New version.'
+        : undefined,
       counts: getAllRosterCounts(),
       syncedAt: new Date().toISOString()
     }
@@ -302,6 +326,7 @@ async function handleGetRoster(classKey, section, preferredMode) {
   const attUrl = getScriptUrl(classKey, section, 'attendance');
   const assignUrl = getScriptUrl(classKey, section, 'assignment');
   const hasRealSheet = isValidUrl(attUrl) || isValidUrl(assignUrl);
+  const isCsitA2 = String(classKey).toLowerCase().includes('csit') && String(section).toUpperCase() === 'A2';
 
   const candidates = preferredMode === 'assignment'
     ? [
@@ -317,10 +342,21 @@ async function handleGetRoster(classKey, section, preferredMode) {
     if (!isValidUrl(cand.url)) continue;
     const sheetData = await fetchJsonFromScript(cand.url, {
       action: 'getRoster',
+      mode: cand.mode,
       section
     });
     const sheetStudents = extractStudentsFromResponse(sheetData);
     if (sheetStudents) {
+      if (isCsitA2 && cand.mode === 'attendance') {
+        const a1AttUrl = getScriptUrl(classKey, 'A1', 'attendance');
+        if (a1AttUrl && a1AttUrl === cand.url) {
+          const a1Data = await fetchJsonFromScript(a1AttUrl, { action: 'getRoster', mode: 'attendance', section: 'A1' });
+          const a1Students = extractStudentsFromResponse(a1Data);
+          if (a1Students && rostersEqual(sheetStudents, a1Students)) {
+            continue;
+          }
+        }
+      }
       const cleanStudents = replaceSectionFromSheet(classKey, section, {
         students: sheetStudents,
         lastDay: sheetData?.lastDay !== undefined ? Number(sheetData.lastDay) : null
@@ -523,10 +559,17 @@ export const handler = async (event) => {
         urlObj.searchParams.set('t', String(Date.now()));
       }
 
-      const response = await fetch(urlObj.toString(), {
-        method: 'GET',
-        redirect: 'follow'
-      });
+      const isCsitA2Attendance = String(classKey).toLowerCase().includes('csit') &&
+        String(section).toUpperCase() === 'A2' &&
+        String(mode).toLowerCase() === 'attendance';
+      const a1AttUrl = isCsitA2Attendance ? getScriptUrl(classKey, 'A1', 'attendance') : '';
+
+      const [response, a1CheckData] = await Promise.all([
+        fetch(urlObj.toString(), { method: 'GET', redirect: 'follow' }),
+        (isCsitA2Attendance && a1AttUrl && a1AttUrl === targetUrl)
+          ? fetchJsonFromScript(a1AttUrl, { action: 'getRoster', mode: 'attendance', section: 'A1' })
+          : Promise.resolve(null)
+      ]);
 
       const responseText = await response.text();
       let responseData;
@@ -539,13 +582,29 @@ export const handler = async (event) => {
       // Auto-sync roster if the sheet response includes live students list
       const sheetStudents = extractStudentsFromResponse(responseData);
       if (sheetStudents) {
-        const isCsitA2Attendance = String(classKey).toLowerCase().includes('csit') &&
-          String(section).toUpperCase() === 'A2' &&
-          String(mode).toLowerCase() === 'attendance';
-        const a1Students = isCsitA2Attendance ? getRoster(classKey, 'A1') : null;
+        const a1LiveStudents = extractStudentsFromResponse(a1CheckData);
+        const a1StoredStudents = isCsitA2Attendance ? getRoster(classKey, 'A1') : null;
         const curA2Students = isCsitA2Attendance ? getRoster(classKey, 'A2') : null;
-        if (isCsitA2Attendance && a1Students && rostersEqual(sheetStudents, a1Students) && curA2Students && !rostersEqual(curA2Students, a1Students)) {
-          responseData.students = curA2Students;
+        const hitA1Fallback = isCsitA2Attendance && (
+          (a1LiveStudents && rostersEqual(sheetStudents, a1LiveStudents)) ||
+          (a1StoredStudents && rostersEqual(sheetStudents, a1StoredStudents) && curA2Students && !rostersEqual(curA2Students, a1StoredStudents))
+        );
+
+        if (hitA1Fallback) {
+          const assignUrl = getScriptUrl(classKey, 'A2', 'assignment');
+          let a2AssignStudents = null;
+          if (isValidUrl(assignUrl)) {
+            const a2AssignData = await fetchJsonFromScript(assignUrl, { action: 'getRoster', mode: 'assignment', section: 'A2' });
+            a2AssignStudents = extractStudentsFromResponse(a2AssignData);
+          }
+          if (a2AssignStudents && (!a1LiveStudents || !rostersEqual(a2AssignStudents, a1LiveStudents))) {
+            responseData.students = replaceSectionFromSheet(classKey, section, { students: a2AssignStudents });
+          } else {
+            responseData.students = curA2Students;
+          }
+          delete responseData.lastDay;
+          responseData.sheetTabMismatch = true;
+          responseData.warning = 'Your CSIT Google Sheet Apps Script is returning Attendence_A1 for Section A2. Update the script in your CSIT Google Sheet (Extensions → Apps Script) and Deploy → Manage deployments → Edit → New version.';
         } else {
           const cleanStudents = replaceSectionFromSheet(classKey, section, {
             students: sheetStudents,
@@ -570,6 +629,33 @@ export const handler = async (event) => {
       delete payload.classKey;
       if (section) {
         payload.section = section;
+      }
+
+      // Guard CSIT A2 attendance uploads: block writing if sheet script falls back to Attendence_A1
+      const isCsitA2AttPost = String(classKey).toLowerCase().includes('csit') &&
+        String(section).toUpperCase() === 'A2' &&
+        String(mode).toLowerCase() === 'attendance';
+      if (isCsitA2AttPost) {
+        const a1AttUrl = getScriptUrl(classKey, 'A1', 'attendance');
+        if (a1AttUrl && a1AttUrl === targetUrl) {
+          const [a1Res, a2Res] = await Promise.all([
+            fetchJsonFromScript(targetUrl, { action: 'getRoster', mode: 'attendance', section: 'A1' }),
+            fetchJsonFromScript(targetUrl, { action: 'getRoster', mode: 'attendance', section: 'A2' })
+          ]);
+          const a1List = extractStudentsFromResponse(a1Res);
+          const a2List = extractStudentsFromResponse(a2Res);
+          if (a1List && a2List && rostersEqual(a1List, a2List)) {
+            return {
+              statusCode: 422,
+              headers,
+              body: JSON.stringify({
+                ok: false,
+                needsScriptUpdate: true,
+                error: 'Upload blocked to protect Attendence_A1! Your CSIT Google Sheet Apps Script is returning Attendence_A1 when Section A2 is requested. Paste the Combined (1 Sheet) script into your CSIT Google Sheet and Deploy → Manage deployments → Edit → New version.'
+              })
+            };
+          }
+        }
       }
 
       const response = await fetch(targetUrl, {
